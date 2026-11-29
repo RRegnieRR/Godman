@@ -17,6 +17,7 @@
   function profileFor(body){
     if(!body||body.isStar)return null;
     if(PROFILES[body.name])return PROFILES[body.name];
+    if(body.exoplanet)return body.exoplanet.sky;
     if(!body.atmosphere)return null;
     return Object.assign({},DEFAULT,{tint:body.atmosphere,clouds:body.clouds?[{height:2600,coverage:.50,opacity:.90,scale:620}]:[]});
   }
@@ -107,13 +108,13 @@
     #include <logdepthbuf_pars_fragment>
     varying vec3 vNormalW,vCloud;
     uniform vec3 sunDirection,sunLocal,sunColor,tint,wind;
-    uniform float coverage,opacity,frequency,irradiance,eclipse,horizonDip;
+    uniform float coverage,opacity,frequency,irradiance,eclipse,horizonDip,clearance;
     ${noise}
     void main(){
       #include <logdepthbuf_fragment>
       vec3 p=vCloud*frequency+wind;
       float n=fbm(p),threshold=mix(.74,.20,coverage);
-      float d=smoothstep(threshold,threshold+.20,n);
+      float d=smoothstep(threshold,threshold+.20,n)*clearance;
       float alpha=(1.-exp(-d*4.))*opacity;
       if(alpha<.005)discard;
       float elevation=dot(normalize(vNormalW),sunDirection);
@@ -185,6 +186,9 @@
       float field=fbm(p);
       float threshold=mix(.72,.27,coverage);
       float density=smoothstep(threshold,threshold+.16,field);
+      // Thin out the part directly overhead when the observer is close
+      // to the deck. Keep distant cloud banks and their actual depth.
+      density*=smoothstep(.15,2.,(start+.35*path)/thickness);
       density*=1.-smoothstep(.20,1.10,footprint);
       // At grazing angles the column approximation spans too much weather
       // to look like individual clouds. Fade into the existing sky haze.
@@ -254,7 +258,7 @@
         const uniforms={
           sunDirection:{value:new T.Vector3()},sunLocal:{value:new T.Vector3()},
           sunColor:{value:new T.Color()},tint:{value:new T.Color(p.haze>.3?p.tint:0xffffff)},
-          wind:{value:new T.Vector3()},coverage:{value:deck.coverage},opacity:{value:deck.opacity},
+          wind:{value:new T.Vector3()},clearance:{value:1},coverage:{value:deck.coverage},opacity:{value:deck.opacity},
           frequency:{value:deck.scale},horizonDip:{value:Math.sqrt(2*deck.height/(body.r*this.metersPerUnit))},
           irradiance:{value:1},eclipse:{value:1}
         };
@@ -325,6 +329,7 @@
           // Devices without programmable depth still get a soft crossing.
           const distance=Math.abs(s.altitude*this.metersPerUnit-deck.height);
           u.opacity.value=deck.opacity*smooth(0,deck.thickness*.5,distance);
+          u.clearance.value=smooth(0,deck.thickness*1.5,distance);
         }
         u.wind.value.set(time*.00012,0,time*.00005);
       }

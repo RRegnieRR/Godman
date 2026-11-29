@@ -126,16 +126,18 @@ for(let i=0;i<120;i++)fullScale.tick();
 assert.ok(fullScale.tiles.committedKeys.size>0,'Returning to the ground did not restore walking terrain');
 fullScale.context.pos.applyAxisAngle(new T.Vector3(0,1,0),.02);
 fullScale.context.pos.setLength(fullScale.earth.r+8849+700);
-for(let i=0;i<12;i++)fullScale.tick(650);
-assert.ok(fullScale.tiles.committedSignature.endsWith(':contact'),'A fast descent did not stream the new landing area first');
-assert.ok(fullScale.tiles.committedKeys.size<=15,'Landing waited for the wider terrain ring');
-fullScale.context.pos.setLength(fullScale.earth.r+8849);
-let focused=false;
+const beforeDescent=fullScale.tiles.committedKeys;
 for(let i=0;i<120;i++){
- fullScale.tick();
- if(fullScale.tiles.committedSignature.endsWith(':landing')&&[...fullScale.tiles.committedKeys].some(key=>key.endsWith(':1')))focused=true;
+ fullScale.tick(650);
+ if(fullScale.tiles.committedKeys!==beforeDescent)break;
 }
-assert.ok(focused,'High-definition terrain did not appear at the landing point before the outer ring');
+assert.notEqual(fullScale.tiles.committedKeys,beforeDescent);
+assert.equal(fullScale.tiles.committedGrid.radius,fullScale.tiles.activeRadius);
+assert.ok(fullScale.tiles.committedSignature.endsWith(':flight'));
+fullScale.context.pos.setLength(fullScale.earth.r+8849);
+for(let i=0;i<120;i++)fullScale.tick();
+assert.equal(fullScale.tiles.committedGrid.radius,fullScale.tiles.activeRadius);
+assert.ok([...fullScale.tiles.committedKeys].some(key=>key.endsWith(':0')));
 // Keep the same coverage when a flight path crosses the dry edge of a high lake.
 for(const scale of [1,10]){
  const lake=fixture(source,scale),{context}=lake;
@@ -195,27 +197,24 @@ compactBudget.tick();
 assert.equal(compactBudget.builds(),0,'The compact scale built an entire tile in one frame');
 compactBudget.tick();
 assert.equal(compactBudget.builds(),1,'The compact scale did not resume its pending tile');
-// The first rendered frame can use a compact landing ring at either scale.
-for(const scale of [1,10]){
+// Enter directly with the configured walking range at final detail. An idle
+// first gameplay frame must not reveal a wider ring or replace coarse tiles.
+for(const scale of [1,10])for(const radius of [3,5,7]){
  const start=fixture(source,scale);
+ start.tiles.activeRadius=scale===10?Math.min(radius,5):radius;
  let ready=false;
- for(let i=0;i<40&&!ready;i++)ready=start.tick(0,8,null,true);
- assert.ok(ready,'Startup waited for the full terrain range');
- assert.equal(start.tiles.committedGrid.radius,2);
- const landing=start.tiles.committedKeys;
- for(let i=0;i<8&&start.tiles.committedKeys===landing;i++)start.tick();
- assert.equal(start.tiles.committedGrid.radius,2,'Outer expansion delayed the contact tile');
- assert.equal([...landing].filter(key=>!start.tiles.committedKeys.has(key)).length,1,'The first refinement changed more than the contact tile');
- assert.ok([...start.tiles.committedKeys].some(key=>key.endsWith(scale===10?':1':':0')));
-
- checkCutawayCoverage(start);
- const expanded=new Set();
- for(let i=0;i<160;i++){
-  start.tick();
-  expanded.add(start.tiles.committedGrid.radius);
+ for(let i=0;i<500&&!ready;i++){
+   ready=start.tick(0,8,null,true);
+   if(!ready)assert.equal(start.tiles.committedKeys.size,0);
  }
- assert.ok(expanded.has(3),'Startup never widened the initial terrain ring');
- assert.equal(start.tiles.committedGrid.radius,start.tiles.activeRadius,'Startup never reached the configured terrain range');
+ assert.ok(ready);
+ assert.equal(start.tiles.committedGrid.radius,start.tiles.activeRadius);
+ assert.ok([...start.tiles.committedKeys].some(key=>key.endsWith(':0')));
+ checkCutawayCoverage(start);
+ const committed=start.tiles.committedKeys,built=start.builds();
+ for(let i=0;i<30;i++)start.tick();
+ assert.equal(start.tiles.committedKeys,committed);
+ assert.equal(start.builds(),built);
 }
 // An eclipse can prepare a distant ground view while the menu holds the current frame.
 for(const scale of [1,10]){
@@ -248,9 +247,9 @@ for(const scale of [1,10]){
  site.publish=true;
  assert.ok(event.tick(0,7,site),'The event did not commit the preloaded site');
  assert.equal(event.builds(),built,'Starting the event built more terrain');
- assert.ok(event.tiles.committedSignature.endsWith(':viewing-site'));
+ assert.equal(event.tiles.committedGrid.radius,event.tiles.activeRadius);
  assert.deepEqual([...event.tiles.committedKeys],[...warmedKeys]);
- assert.ok([...warmedKeys].some(key=>key.endsWith(':1')),'The observation site has no detailed center tile');
+ assert.ok([...warmedKeys].some(key=>key.endsWith(':0')),'The observation site has no detailed center tile');
  for(const key of warmedKeys)assert.ok(event.tiles.tiles.get(key).group.visible);
  checkCutawayCoverage(event);
  const visibleKeys=event.tiles.committedKeys;

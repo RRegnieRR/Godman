@@ -72,3 +72,13 @@ assert.equal(volume.visible, false, 'The bright band followed the camera outside
 assert.equal(volume.material.uniforms.panoramaMix.value, 0);
 assert.equal(home.mesh.geometry.drawRange.count, 2048, 'Travel replaced the resolved star set');
 console.log('PASS: stable Milky Way samples under changing load, galactic camera transform, atmospheric visibility and distance fade.');
+
+const distantSpec={name:'Remote',center:new THREE.Vector3(),radius:100,count:200000,initialCount:512};
+const distant=sky.createGalaxy(distantSpec,()=>{}).mesh.geometry;
+const second=sky.createGalaxy({...distantSpec,name:'Second'},()=>{}).mesh.geometry;
+assert.equal(distant.attributes.position.count,48000);
+assert.equal(second.attributes.position,distant.attributes.position);
+assert.equal(distant.drawRange.count,512);
+sky.update(100,new THREE.Vector3(0,0,150),camera,1,viewport);
+assert.ok(distant.drawRange.count>512);
+assert.equal(second.attributes.position,distant.attributes.position);

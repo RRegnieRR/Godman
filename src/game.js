@@ -12,11 +12,6 @@
   const loadRetry=document.getElementById('loadRetry');
   let loaderHidden=false,earthLoadFailed=false;
   loadRetry.addEventListener('click',()=>location.reload());
-  setTimeout(()=>{
-    if(loaderHidden||earthLoadFailed)return;
-    loadText.textContent='Still preparing Earth’s terrain…';
-    loadRetry.hidden=false;
-  },8000);
   function hideLoader(){
     if(loaderHidden)return;
     loaderHidden=true;
@@ -61,15 +56,6 @@
   const fullScaleTerrain=metersPerUnit===1;
   const earthTileSize=fullScaleTerrain?1440:480;
   const walkingTerrainRadius=radius=>fullScaleTerrain?Math.min(radius,5):radius;
-  const regionalTerrainRadii=[25000,40000,55000];
-  const regionalTerrainTier=radius=>Math.floor((radius-3)/2);
-  const terrainRangeWidth=radius=>regionalTerrainRadii[regionalTerrainTier(radius)]/500;
-  if(fullScaleTerrain){
-    for(const option of terrainRangeControl.options){
-      option.textContent=option.textContent.split(' — ')[0]+' — up to '+terrainRangeWidth(Number(option.value))+' km across';
-    }
-    document.getElementById('terrainRangeHint').textContent='Distant terrain adapts to frame rate. Nearby ground stays detailed.';
-  }
   let terrainRadiusPreference=fullScaleTerrain?CONFIG.terrain.maxRadius:CONFIG.terrain.defaultRadius;
   try{
     const savedTerrainRadius=parseInt(localStorage.getItem('godman_terrain_radius'),10);
@@ -716,6 +702,8 @@
   // Solar System lightweight and available offline.
   const phobos = addPlanet({ name: 'Phobos', bodyType: 'MOON', r: 1.126e3, g: 0.0057, center: orbitPos(mars.center, worldSize(9.376e5), 15, 1.1), tex: cratered('#76685b','#443c36','#938474'), bump: false });
   const deimos = addPlanet({ name: 'Deimos', bodyType: 'MOON', r: 620, g: 0.003, center: orbitPos(mars.center, worldSize(2.346e6), 210, 1.8), tex: cratered('#82756a','#524941','#a19486'), bump: false });
+  phobos.mesh.scale.set(1.16,1,.83);
+  deimos.mesh.scale.set(1.21,.96,.84);
   const io = addPlanet({ name: 'Io', bodyType: 'MOON', r: 1.8216e5, g: 1.796, center: orbitPos(jupiter.center, worldSize(4.217e7), 25, 0.04), tex: rocky('#d8bf62',['#f0d878','#9f6a36','#efe4a5'],44,null,28), bump: false });
   const europa = addPlanet({ name: 'Europa', bodyType: 'MOON', r: 1.5608e5, g: 1.315, center: orbitPos(jupiter.center, worldSize(6.711e7), 110, 0.47), tex: rocky('#d9d3bb',['#f1eee1','#9d866d','#c7b99d'],34,null,38), bump: false });
   const ganymede = addPlanet({ name: 'Ganymede', bodyType: 'MOON', r: 2.6341e5, g: 1.428, center: orbitPos(jupiter.center, worldSize(1.0704e8), 205, 0.2), tex: cratered('#7c7164','#4e4944','#a49a8c'), bump: false });
@@ -910,7 +898,8 @@
       white:starTex('#e9f1ff','#b9d1ff','#ffffff','#86a8ea')
     };
     function starAppearance(temp){return temp<3400?'red':temp<5000?'orange':temp<7500?'yellow':'white';}
-    function planetAppearance(radius,temp){
+    function planetAppearance(radius,temp,name){
+      if(name==='55 Cancri e')return{tex:surfaceTextures.hot,bumpScale:.62,atmosphere:0xb76b44};
       if(radius>6)return{tex:surfaceTextures.gas,bump:false,atmosphere:0xd5a46f};
       if(radius>1.8)return{tex:surfaceTextures.neptune,bump:false,atmosphere:0x70a9c7};
       if(temp>850)return{tex:surfaceTextures.hot,bumpScale:.62};
@@ -930,7 +919,7 @@
       host.archiveData={source:'NASA Exoplanet Archive',distanceLy:s.distanceLy};
       for(let pi=0;pi<s.planets.length;pi++){
         const d=s.planets[pi],radiusEarth=d[1],massEarth=d[2],orbitAu=d[3],periodDays=d[4],eqTemp=d[5];
-        const appearance=planetAppearance(radiusEarth,eqTemp),inclination=.6+(pi%5)*.62,angle=(si*83+pi*137)%360;
+        const appearance=planetAppearance(radiusEarth,eqTemp,d[0]),inclination=.6+(pi%5)*.62,angle=(si*83+pi*137)%360;
         const world=addPlanet(Object.assign({name:d[0],bodyType:'EXOPLANET',r:radiusEarth*RE,
           g:9.81*massEarth/(radiusEarth*radiusEarth),center:orbitPos(host.center,orbitAu*AU,angle,inclination),
           tilt:.08+(pi%4)*.11,props:'rocky',propColor:0x77736c},appearance));
@@ -1447,6 +1436,21 @@
       const radiusEarth=giant?4.2+cellHash(a,b,c,150+i)*8.4:.38+Math.pow(cellHash(a,b,c,160+i),.72)*2.25;
       const orbitAu=.24+i*.43+cellHash(a,b,c,180+i)*.22;
       const angle=cellHash(a,b,c,210+i)*Math.PI*2,inc=(cellHash(a,b,c,240+i)-.5)*.18;
+      if(planetGround.body===planet)planetGround.clear();
+      planet.terrainType=giant?'cloud':null;
+      planet.props=giant?'giant':'rocky';
+      if(planet._baseTerrainPositions){
+        planet.mesh.geometry.dispose();
+        planet.mesh.geometry=new THREE.SphereGeometry(earth.r,64,40);
+      }
+      const material=planet.mesh.material;
+      const palettes=giant?[3,5,7]:[0,1,2,4,6];
+      if(planet.privateSurface){planet.tex.dispose();planet.privateSurface=false;}
+      planet.tex=streamedPalette[palettes[Math.floor(cellHash(a,b,c,290+i)*palettes.length)%palettes.length]];
+      material.map=planet.tex;material.normalMap=null;material.bumpMap=giant?null:planet.tex;
+      if(material.emissiveMap){material.emissiveMap.dispose();material.emissiveMap=null;material.emissive.setHex(0);}
+      planet.reliefPending=!giant;planet.bump=!giant;material.needsUpdate=true;
+      planet._imgData=undefined;planet.craters=null;planet._baseTerrainPositions=null;
       planet.r=radiusEarth*earth.r;planet.g=(giant?13:5.5)+cellHash(a,b,c,270+i)*12;
       planet.soi=planet.r*7;planet.mesh.scale.setScalar(radiusEarth);
       planet.mesh.material.color.setHSL(cellHash(a,b,c,300+i),.18+.38*cellHash(a,b,c,320+i),.62+.2*cellHash(a,b,c,340+i));
@@ -1464,6 +1468,7 @@
       planet.prevCenter.copy(planet.center);
       planet.archiveData={source:'Deterministic on-approach generation',host:streamedStar.name,system:key,index:i+1};
       planet.labelEntry.w.copy(planet.center).addScaledVector(planet.spinAxis,planet.r*1.8);
+      preparePlanetAppearance(planet);
       setStreamedPlanetActive(planet,true);
     }
     streamedStar.archiveData={source:'Milky Way deterministic stellar catalogue',planets:streamedPlanetCount,system:key};
@@ -1590,8 +1595,19 @@
       earth.nightMat.uniforms.cityMap.value=texture;
     }
   }
+  let pendingPlanetTextures=0;
   function tryRealTexture(p, url, kind, onReady) {
     const img = new Image();
+    pendingPlanetTextures++;
+    let settled=false,timeout;
+    const finish=()=>{
+      if(settled)return;
+      settled=true;clearTimeout(timeout);img.onload=img.onerror=null;
+      pendingPlanetTextures--;onReady?.();
+    };
+    // External maps are optional. Commit the bundled procedural surface if
+    // the host stalls, so a late response cannot replace it during play.
+    if(/^https?:/.test(url))timeout=setTimeout(finish,20000);
     img.crossOrigin = 'anonymous';
     img.onload = async function () {
       try {
@@ -1697,7 +1713,7 @@
           p.mesh.material.needsUpdate = true;
         }
       } catch (e) { /* keep procedural texture */ }
-      finally{onReady?.();}
+      finally{finish();}
     };
     img.onerror = function () {
       if (!img._retried && /^https?:/.test(url)) {
@@ -1707,7 +1723,7 @@
       }
       try{
         if(!kind&&p===earth&&!earth.nightMesh)installEarthNight(nightLights(earth.tex.image));
-      }finally{onReady?.();}
+      }finally{finish();}
     };
     img.src = url;
   }
@@ -1721,11 +1737,11 @@
   // viewed from walking distance, so Earth deliberately does not use one.
   // Tiles bake land colours and shore heights. Resolve both inputs once
   // before streaming so a late image cannot invalidate the visible ring.
-  let earthSurfaceMapsPending=2;
+  let earthSurfaceMapsPending=3;
   const earthSurfaceMapReady=()=>{earthSurfaceMapsPending--;};
   tryRealTexture(earth,'assets/earth/earth_day_2048.jpg',undefined,earthSurfaceMapReady);
   tryRealTexture(earth,'assets/earth/earth_specular_2048.jpg','specular',earthSurfaceMapReady);
-  tryRealTexture(earth, 'assets/earth/earth_clouds_1024.png', 'cloudpng');
+  tryRealTexture(earth, 'assets/earth/earth_clouds_1024.png', 'cloudpng',earthSurfaceMapReady);
 
   // NASA global land elevation, encoded 0–6400 real metres.
   // One stable displaced sphere replaces the previous player-following tiles.
@@ -1733,7 +1749,7 @@
   // One continuous globe: enough subdivisions to distribute real elevation
   // worldwide without laying a second, flickering surface over the first.
   const earthElevation = {
-    data:null,w:4096,h:2048,segW:1280,segH:640,grid:null,
+    data:null,w:4096,h:2048,segW:1920,segH:960,grid:null,
     rugged:null,ruggedW:1024,ruggedH:512,ready:false
   };
   const earthSurfaceCutaway={center:{value:new THREE.Vector3(0,1,0)},chordSq:{value:-1},detail:{value:1}};
@@ -1782,6 +1798,7 @@
         varying vec3 vEarthSurfacePoint;
         uniform vec3 earthFallbackEye;`)
       .replace('#include <clipping_planes_fragment>',`#include <clipping_planes_fragment>
+        if(!gl_FrontFacing&&dot(vEarthSurfacePoint-earthFallbackEye,earthFallbackEye)>0.)discard;
         if(!gl_FrontFacing&&distance(vEarthSurfacePoint,earthFallbackEye)>${outer.toFixed(1)})discard;`)
       .replace('#include <normal_fragment_begin>',`#include <normal_fragment_begin>
         if(!gl_FrontFacing)normal=-normal;`);
@@ -2076,7 +2093,7 @@
       earthElevation.ready=true;
       if(!loaderHidden){
         loadText.textContent='Preparing the landing area…';
-        loadBar.style.width='72%';
+        loadBar.style.width='55%';
       }
       setTimeout(()=>{if(grounded&&groundPlanet===earth)spawnOn(earth);},0);
     }
@@ -2933,6 +2950,7 @@
     if(authoredSuitAction)authoredSuitAction.crossFadeTo(next,fade,true);
     authoredSuitAction=next;
   }
+  let suitLoading=!!THREE.GLTFLoader;
   function loadAuthoredAstronaut(){
     if(!THREE.GLTFLoader)return;
     const loader=new THREE.GLTFLoader();
@@ -3010,10 +3028,11 @@
       const emitter=new THREE.Object3D();emitter.position.set(0,-.43,.01);toolPivot.add(emitter);rig.gunTip=emitter;
       authoredLaserTool=toolPivot;authoredLaserTool.visible=laserEquipped;
       shoulderFlashlight.attach(visual,authoredSuitBones);
+      suitLoading=false;
       toast('Rigged astronaut · authored motion loaded');
     },undefined,error=>{
       // The handcrafted rig remains a complete offline fallback.
-      authoredSuitRoot=null;authoredSuitMixer=null;
+      suitLoading=false;authoredSuitRoot=null;authoredSuitMixer=null;
       console.error('Rigged astronaut failed to load',error);
       toast('Rigged suit unavailable · using local fallback');
     });
@@ -3100,7 +3119,22 @@
   const navRadial=new THREE.Vector3(),navDeparture=new THREE.Vector3(),navLateral=new THREE.Vector3();
   const navRoute=new THREE.Vector3(),navObstacle=new THREE.Vector3();
   let navTakeoff=false,navActive=false;
-  const giantWorlds=new Set([jupiter,saturn,uranus,neptune]);
+  const geology=window.GodmanPlanetTerrain;
+  const planetGround=new window.GodmanPlanetGround(THREE,worldMeters(1),craterDisp);
+  function preparePlanetAppearance(p){
+    if(p.orbit?.parent.isStar&&p.orbit.parent!==sun&&!p.isStar){
+      geology.configureExoplanet(p,p.orbit.parent.luminosity,p.orbit.R/AU);
+      planetGround.colorGlobe(p,p.mesh.geometry);
+      if(p.atmoMesh&&p.exoplanet.sky){
+        const outer=p.r+worldMeters(p.exoplanet.sky.top);
+        p.atmoMesh.scale.setScalar(outer/p.atmoMesh.geometry.parameters.radius);
+        p.atmoMat.uniforms.limbCos.value=Math.sqrt(1-(p.r/outer)**2);
+      }
+    }
+    planetGround.configureWeather(p);
+  }
+  for(const p of planets)if(!p.emissive)preparePlanetAppearance(p);
+  const cloudWorld=p=>!p.emissive&&geology.profile(p).type==='cloud';
   function navigableTarget(body){
     return !!body&&!body.catalogOnly&&!body.destroyed&&!!body.mesh;
   }
@@ -3622,6 +3656,12 @@
     });
   }
   finderSearch.addEventListener('input',()=>renderFinder(finderSearch.value));
+  finderSearch.addEventListener('keydown',e=>{
+    const first=finderResults.querySelector('button');
+    if(!first||e.isComposing)return;
+    if(e.key==='ArrowDown'){e.preventDefault();first.focus();}
+    if(e.key==='Enter'){e.preventDefault();first.click();}
+  });
   finderEl.addEventListener('wheel',e=>{
     finderResults.scrollTop+=e.deltaY;
     e.preventDefault();
@@ -3822,22 +3862,41 @@
       searchAliases:['generated numbered star','milky way sample','procedural system']
     }));
   }
+  const exoplanetLandscape={cloud:'Cloud bands',volcanic:'Volcanic plains',caldera:'Calderas',
+    glacier:'Glacier fields',fracture:'Fractured ice',ice:'Ice fields',grooved:'Grooved terrain',
+    desert:'Dunes and mesas',scarp:'Scarps',uplands:'Uplands and valleys'};
+  const finderNames={
+    Moon:['Luna','La Luna',"Earth's Moon"],Earth:['Tierra','La Tierra'],Sun:['Sol'],
+    Mercury:['Mercurio'],Mars:['Marte'],Jupiter:['Júpiter'],Saturn:['Saturno'],
+    Uranus:['Urano'],Neptune:['Neptuno'],Pluto:['Plutón']
+  };
+  function normalizeFinderText(text){
+    return text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+      .replace(/[^a-z0-9]+/g,' ').trim();
+  }
+  function finderScore(p,q){
+    if(!q)return 0;
+    const name=normalizeFinderText(p.name);
+    if(name===q)return 0;
+    const aliases=[...(p.searchAliases||[]),...(finderNames[p.name]||[])].map(normalizeFinderText);
+    if(p.proceduralStarId)aliases.push(String(p.proceduralStarId),'mw '+p.proceduralStarId);
+    if(aliases.includes(q))return 1;
+    if(name.startsWith(q))return 2;
+    if(name.split(' ').some(word=>word.startsWith(q)))return 3;
+    if(aliases.some(alias=>alias.startsWith(q)))return 4;
+    if(name.includes(q)||aliases.some(alias=>alias.includes(q)))return 5;
+    const description=normalizeFinderText(bodyKind(p)+' '+(exoplanetLandscape[p.exoplanet?.type]||''));
+    return description.includes(q)?6:Infinity;
+  }
   function renderFinder(query) {
-    const q = (query || '').trim().toLowerCase();
-    // Named catalog and NASA host stars keep their real names.  Procedural GPU
-    // samples use MW-####### designations and are materialized only when chosen.
-    const searchable = Array.from(new Map(planets.concat(catalogStars,deepSkyObjects,proceduralMilkyFinderEntries(query)).map(p=>[p.name,p])).values());
-    const matches = searchable.filter(p => {
-      if(!q)return true;
-      const aliases=p.searchAliases||[];
-      return [p.name,bodyKind(p)].concat(aliases).join(' ').toLowerCase().includes(q);
-    })
-      .sort((a, b) => {
-        const da = pos.distanceTo(a.center) - a.r;
-        const db = pos.distanceTo(b.center) - b.r;
-        return q ? a.name.localeCompare(b.name) : da - db;
-      }).slice(0, 80);
-    finderResults.textContent = '';
+    const q=normalizeFinderText(query||'');
+    const searchable=new Map(planets.concat(catalogStars,deepSkyObjects,proceduralMilkyFinderEntries(query)).map(p=>[p.name,p]));
+    const matches=Array.from(searchable.values(),p=>({p,score:finderScore(p,q),distance:pos.distanceTo(p.center)-p.r}))
+      .filter(entry=>Number.isFinite(entry.score))
+      .sort((a,b)=>a.score-b.score||a.distance-b.distance||a.p.name.localeCompare(b.p.name))
+      .slice(0,80).map(entry=>entry.p);
+    finderResults.textContent = matches.length?'':'No matching destinations.';
+    finderResults.scrollTop=0;
     for (const p of matches) {
       const button = document.createElement('button');
       button.type = 'button'; button.className = 'finderResult';
@@ -3845,6 +3904,7 @@
       const meta = document.createElement('span'); meta.className = 'finderMeta';
       const temperature=p.archiveData&&p.archiveData.eqTemp?'  ·  '+Math.round(p.archiveData.eqTemp)+' K':'';
       meta.textContent = bodyKind(p) + '  ·  ' + fmtDist(Math.max(0, pos.distanceTo(p.center) - p.r))+temperature;
+      if(p.exoplanet)meta.textContent+='  ·  '+exoplanetLandscape[p.exoplanet.type]+' (simulated)';
       button.append(name, meta);
       button.addEventListener('click', () => {
         target = p.proceduralStarId ? materializeMilkySample(p.proceduralStarId) : p;
@@ -3925,9 +3985,8 @@
     terrainRadiusPreference=Math.max(CONFIG.terrain.minRadius,Math.min(CONFIG.terrain.maxRadius,parseInt(e.target.value,10)||CONFIG.terrain.defaultRadius));
     earthSurfaceTiles.activeRadius=walkingTerrainRadius(terrainRadiusPreference);
     try{localStorage.setItem('godman_terrain_radius',String(terrainRadiusPreference));}catch(err){}
-    const width=terrainRadiusPreference*2+1;
-    toast(fullScaleTerrain?'Adaptive terrain: up to '+terrainRangeWidth(terrainRadiusPreference)+' km across':
-      'Terrain distance: '+width+' × '+width+' chunks — streaming global mountains');
+    const width=earthSurfaceTiles.activeRadius*2+1;
+    toast('Detailed terrain: '+width+' × '+width+' chunks');
   });
   try{
     const quality=document.getElementById('setQuality'),stored=localStorage.getItem('godman_graphics_quality');
@@ -4257,72 +4316,6 @@
     pendingBuilds:[],nextBuild:0,tileTask:null
   };
   const earthTileQ=new THREE.Quaternion(),earthTileN=new THREE.Vector3();
-  const earthRegional=fullScaleTerrain?{
-    budget:new window.GodmanTerrainSurface.RegionalTerrainBudget(),mesh:null,task:null,key:'',pendingKey:'',
-    bounds:new THREE.Vector4(),coverageKm:0
-  }:null;
-  function updateEarthRegionalTerrain(dt,deadline){
-    const regional=earthRegional,globe=earthGlobe.detail;
-    const nearEarth=globe&&!earth.destroyed&&!earth.craters?.length&&!overview&&
-      pos.distanceToSquared(earth.center)<(earth.r+85000)**2;
-    const tier=nearEarth?regional.budget.update(dt,adaptiveQuality.frameEma,regionalTerrainTier(terrainRadiusPreference)):-1;
-    if(tier<0){
-      if(regional.mesh)regional.mesh.visible=false;
-      regional.task=null;regional.pendingKey='';regional.coverageKm=0;
-      return;
-    }
-    const {widthSegments:width,heightSegments:height}=globe.parameters;
-    const n=earthTileN,theta=Math.acos(Math.max(-1,Math.min(1,n.y)));
-    const longitude=(Math.atan2(n.z,-n.x)+Math.PI*2)%(Math.PI*2);
-    const cellMeters=Math.PI*earth.r/height,radius=regionalTerrainRadii[tier];
-    const halfRows=Math.ceil(radius/cellMeters+.5);
-    const halfCols=Math.ceil(radius/(cellMeters*Math.max(.35,Math.sin(theta)))+.5);
-    const x=Math.floor(longitude/(Math.PI*2)*width)-halfCols;
-    // The pole triangles have half-cell UV offsets. Keep those original.
-    const centerY=Math.min(height-2,Math.max(1,Math.floor(theta/Math.PI*height)));
-    const y=Math.max(1,centerY-halfRows),rows=Math.min(height-1,centerY+halfRows+1)-y;
-    const columns=halfCols*2+1,key=x+':'+y+':'+columns+':'+rows+':'+tier;
-    if(regional.mesh){
-      // Do not use a patch that is still on screen after a respawn or jump.
-      const uv=longitude/(Math.PI*2),v=theta/Math.PI,b=regional.bounds;
-      regional.mesh.visible=(uv-b.x+1)%1<b.y&&v>=b.z&&v<=b.w;
-      regional.coverageKm=regional.mesh.visible?regional.mesh.userData.coverageKm:0;
-    }
-    if(key===regional.key){regional.task=null;regional.pendingKey='';return;}
-    if(key!==regional.pendingKey){
-      regional.pendingKey=key;
-      regional.task=window.GodmanTerrainSurface.buildRegionalPatch(THREE,globe,{x,y,columns,rows},
-        8+tier*4,earth.r,sampleEarthRegionalSurface);
-    }
-    // Share the terrain build budget with the walking tiles. Keep the
-    // previous patch visible until the complete replacement can take over.
-    while(performance.now()<deadline){
-      const result=regional.task.next();
-      if(!result.done)continue;
-      const {geometry,center}=result.value;
-      if(!regional.mesh){
-        const material=earth.mesh.material.clone();
-        material.onBeforeCompile=shader=>configureEarthSurfaceShader(shader,true);
-        material.customProgramCacheKey=()=> 'earth-regional-surface-v6';
-        setEarthTerrainCoverage(material,'regional');
-        regional.mesh=new THREE.Mesh(geometry,material);
-        regional.mesh.renderOrder=-20;
-        earth.mesh.add(regional.mesh);
-      }else{
-        regional.mesh.geometry.dispose();
-        regional.mesh.geometry=geometry;
-      }
-      const material=regional.mesh.material;
-      if(material.map!==earth.mesh.material.map){material.map=earth.mesh.material.map;material.needsUpdate=true;}
-      regional.mesh.position.copy(center);
-      earthRegionalAnchor.value.copy(center);
-      regional.mesh.visible=true;
-      regional.mesh.userData.coverageKm=regional.coverageKm=radius/500;
-      regional.bounds.set((x+width)%width/width,columns/width,y/height,(y+rows)/height);
-      regional.key=key;regional.task=null;regional.pendingKey='';
-      return;
-    }
-  }
   function earthHash3(x,y,z){
     let h=Math.imul(x|0,374761393)^Math.imul(y|0,668265263)^Math.imul(z|0,2147483647);
     h=Math.imul(h^(h>>>13),1274126177);return((h^(h>>>16))>>>0)/4294967295;
@@ -4894,7 +4887,7 @@
     earthSurfaceCutaway.chordSq.value=terrainChordSq<0?-1:terrainChordSq*scale;
   }
 
-  function updateEarthSurfaceTiles(flightSpeed=0,buildBudget=2.5,site=null,landingFirst=false){
+  function updateEarthSurfaceTiles(flightSpeed=0,buildBudget=2.5,site=null){
     const warming=site&&!site.publish;
     earthSurfaceTiles.frame++;
     earthTileQ.copy(earth.mesh.quaternion).invert();earthTileN.copy(site?.position||pos).sub(earth.center);
@@ -4951,29 +4944,12 @@
       if(Math.abs(dx)<.53)cx=earthSurfaceTiles.planX;
       if(Math.abs(gridY-earthSurfaceTiles.planY-.5)<.53)cy=earthSurfaceTiles.planY;
     }
-    const haveContactArea=earthSurfaceTiles.committedSignature&&
-      earthTileN.distanceToSquared(earthSurfaceTiles.committedCenter)<earthSurfaceTiles.terrainChordSq;
-    // Give a new landing area a small usable surface while the wider ring
-    // streams. At speed, keep this compact until walking detail is useful.
-    const previousPlan=earthSurfaceTiles.committedSignature;
-    const compact=!!site||!haveContactArea||
-      (fullScaleTerrain&&fastFlightBlend>0&&previousPlan.endsWith(':contact'));
-    const landingDetail=!compact&&(!flightLod||altitude<180&&flightSpeed<240)&&
-      (previousPlan.endsWith(':contact')||fullScaleTerrain&&
-        (previousPlan.endsWith(':flight')||flightLod&&previousPlan.endsWith(':landing')));
-    const previousRadius=earthSurfaceTiles.committedGrid?.radius||1;
-    // Expand a landing area one ring at a time. This spreads the first GPU
-    // uploads across multiple commits while keeping the ground covered.
-    const refining=haveContactArea&&!flightLod&&
-      (previousPlan.endsWith(':contact')||previousPlan.endsWith(':landing')||previousPlan.endsWith(':viewing-site')||previousPlan.endsWith(':refine'));
-    const fullRadius=earthSurfaceTiles.activeRadius;
-    const radius=compact?(landingFirst?2:1):landingDetail?previousRadius:
-      refining?Math.min(fullRadius,previousRadius+1):fullRadius;
+    // Publish one complete footprint per destination, including on re-entry.
+    const radius=earthSurfaceTiles.activeRadius;
     // Latitude/longitude cells narrow toward the poles. Expand the horizontal
     // ring there so the selected distance remains approximately circular.
     const lonRadius=Math.min(radius+4,Math.max(radius,Math.ceil(radius/Math.max(.35,Math.cos(lat)))));
-    const mode=site?':viewing-site':compact?':contact':landingDetail?':landing':flightLod?':flight':
-      radius<fullRadius?':refine':'';
+    const mode=flightLod?':flight':'';
     const signature=cx+':'+cy+':'+radius+':'+lonRadius+mode;
     if(signature===earthSurfaceTiles.committedSignature){
       if(site){
@@ -4999,12 +4975,6 @@
         const ring=d<=(fullScaleTerrain?1:2)?0:(d<=12?1:(d<=36?2:3));
         let lod=fullScaleTerrain&&d>0?ring+1:ring;
         if(flightLod)lod=Math.max(3,ring+1);
-        if(landingDetail){
-          lod=d===0?(fullScaleTerrain?1:0):
-            fullScaleTerrain&&previousPlan.endsWith(':contact')?4:Math.max(3,ring+1);
-        }
-        if(site)lod=d===0?1:fullScaleTerrain?4:3;
-        else if(compact)lod=fullScaleTerrain?(d===0?3:4):(d===0?2:3);
         const cell=ix+':'+iy,old=requested.get(cell);
         if(!old||d<old.d)requested.set(cell,{ix,iy,lod,d});
       }
@@ -5148,17 +5118,7 @@
 
   // true ground height including crater deformation. Interpolated on the SAME
   // vertex grid as the rendered mesh, so the physics floor IS the visible floor.
-  const srV = new THREE.Vector3(), srQ = new THREE.Quaternion(), srA = new THREE.Vector3();
-  const SR_W = 192, SR_H = 144;
-  function dispAt(p, i, j) {
-    const phi = i / SR_W * Math.PI * 2;
-    const theta = j / SR_H * Math.PI;
-    const st = Math.sin(theta);
-    srA.set(-Math.cos(phi) * st, Math.cos(theta), Math.sin(phi) * st);
-    let d2 = 0;
-    for (const cr of p.craters) d2 += craterDisp(cr, srA.distanceTo(cr.n) * p.r);
-    return Math.max(d2, -p.r * 0.998);
-  }
+  const srV = new THREE.Vector3(), srQ = new THREE.Quaternion();
   function surfaceR(p, nWorld) {
     if (p === earth) {
       let base=earthSurfaceRadiusWorld(nWorld,false);
@@ -5172,25 +5132,11 @@
       }
       return Math.max(p.r*.002,base+disp)+.18;
     }
-    if (!p.craters || p.craters.length === 0) return p.r;
+    if(p.emissive)return p.r;
     srQ.copy(p.mesh.quaternion).invert();
     srV.copy(nWorld).applyQuaternion(srQ);
-    for (const cr of p.craters) {
-      if (cr.pierced && srV.distanceTo(cr.n) * p.r < cr.R * 0.55) return -1; // open tunnel
-    }
-    const theta = Math.acos(Math.max(-1, Math.min(1, srV.y)));
-    let phi = Math.atan2(srV.z, -srV.x);
-    if (phi < 0) phi += Math.PI * 2;
-    const fu = Math.min(phi / (Math.PI * 2) * SR_W, SR_W - 1e-6);
-    const fv = Math.min(theta / Math.PI * SR_H, SR_H - 1e-6);
-    const i0 = Math.floor(fu), j0 = Math.floor(fv);
-    const tu = fu - i0, tv = fv - j0;
-    const d00 = dispAt(p, i0, j0), d10 = dispAt(p, i0 + 1, j0);
-    const d01 = dispAt(p, i0, j0 + 1), d11 = dispAt(p, i0 + 1, j0 + 1);
-    let disp;
-    if (tu >= tv) disp = (1 - tu) * d00 + (tu - tv) * d10 + tv * d11; // upper triangle
-    else disp = (1 - tv) * d00 + (tv - tu) * d01 + tu * d11;          // lower triangle
-    return Math.max(p.r * 0.002, p.r + disp) + 1.5;                   // safety lift
+    if(cloudWorld(p))return p.r-Math.min(worldMeters(650),p.r*.005);
+    return planetGround.contact(p,srV)??geology.radius(p,srV,worldMeters(1),craterDisp);
   }
 
   let toastTimer = null;
@@ -5214,6 +5160,20 @@
 
   function landOn(p,contactPoint) {
     if (p.blackhole) { enterBlackhole(); return; }
+    if(cloudWorld(p)){
+      // The deck is traversable. Below it the suit arrests the descent and
+      // returns the pilot to local flight with enough thrust to clear the clouds.
+      if(contactPoint)pos.copy(contactPoint);
+      const radial=up.copy(pos).sub(p.center).normalize();
+      if(airCarry!==p)vel.sub(frameVel(p,pos,tmpV));
+      airCarry=p;grounded=false;
+      vel.addScaledVector(radial,-vel.dot(radial));
+      vel.addScaledVector(radial,Math.sqrt(2*p.g*(worldMeters(1100)+10)));
+      pos.copy(p.center).addScaledVector(radial,surfaceR(p,radial)+PLAYER_FEET+1);
+      prevPos.copy(pos);
+      toast(p.name+' · pressure limit · emergency ascent');
+      return;
+    }
     if (p.deadly) {
       spawnOn(homePlanet());
       return;
@@ -5221,7 +5181,11 @@
     if(contactPoint)pos.copy(contactPoint);
     groundPlanet = p;
     const n = tmpV.copy(pos).sub(p.center).normalize();
-    const relativeLandingVel = p === airCarry ? vel : tmpV2.copy(vel).sub(p.velNow);
+    const relativeLandingVel=tmpV2.copy(vel);
+    if(p!==airCarry){
+      if(airCarry)relativeLandingVel.add(frameVel(airCarry,pos,frameScratch.flightFrameVelocity));
+      relativeLandingVel.sub(frameVel(p,pos,frameScratch.flightFrameVelocity));
+    }
     const impactSpeed = Math.max(0, -relativeLandingVel.dot(n));
     earthInWater=p===earth&&earthWaterAtWorld(n);
     // Legs absorb ordinary landings over a short compression interval. Impact
@@ -5241,6 +5205,7 @@
     groundMotion.copy(tangentVelocity);
     if(groundMotion.length()>RUN_SPEED)groundMotion.setLength(RUN_SPEED);
     if(!landingPose.roll)landingSlide.sub(groundMotion);
+    if(p!==earth)landingSlide.clampLength(0,landingPose.roll?7:3);
     vel.set(0, 0, 0);
     groundMotion.set(0,0,0);flightThrottle=0;flightBrake=0;flightDynamics.reset();
     if(!contactPoint){
@@ -5352,7 +5317,7 @@
   }
 
   function deformCrater(p, nWorld, size, laser=false) {
-    if (p.isStar || p.destroyed) return null;
+    if (p.isStar || p.destroyed || cloudWorld(p)) return null;
     const invQ = p.mesh.quaternion.clone().invert();
     const nLocal = nWorld.clone().applyQuaternion(invQ);
     if (!p.craters) p.craters = [];
@@ -5397,6 +5362,7 @@
         if(patch.centerLocal.distanceTo(cr.n)*earth.r<cr.R+22000)patch.mesh.visible=false;
       }
     }
+    p.terrainRevision=(p.terrainRevision||0)+1;
     reapplyCraters(p,cr);
     return cr;
   }
@@ -5438,22 +5404,22 @@
     const geo = p===earth&&earthGlobe.detail?earthGlobe.detail:p.mesh.geometry;
     const attr = geo.attributes.position;
     const v = new THREE.Vector3();
-    const base=p===earth?(p._baseTerrainPositions||(p._baseTerrainPositions=new Float32Array(attr.array))):null;
+    const base=p._baseTerrainPositions||(p._baseTerrainPositions=new Float32Array(attr.array));
     let indices=null,minIndex=0,maxIndex=attr.count-1;
-    if(base&&focusCrater){
+    if(p===earth&&focusCrater){
       prepareEarthCraterVertices(p,focusCrater,base);indices=focusCrater._earthVertexIndices;
       if(indices.length){minIndex=indices[0];maxIndex=indices[indices.length-1];}
     }
     const count=indices?indices.length:attr.count;
     for (let k = 0; k < count; k++) {
       const i=indices?indices[k]:k,offset=i*3;
-      if(base)v.set(base[offset],base[offset+1],base[offset+2]);
-      else v.set(attr.getX(i),attr.getY(i),attr.getZ(i));
+      v.fromArray(base,offset).multiply(p.mesh.scale);
       const baseRadius=v.length(),vu=v.divideScalar(baseRadius);
       let disp = 0;
       for (const cr of p.craters) disp += craterDisp(cr, vu.distanceTo(cr.n) * p.r);
-      const nl = baseRadius + Math.max(disp, -p.r * 0.998);
-      attr.setXYZ(i, vu.x * nl, vu.y * nl, vu.z * nl);
+      const nl=p===earth?baseRadius+Math.max(disp,-p.r*.998):Math.max(p.r*.002,baseRadius+disp);
+      vu.multiplyScalar(nl).divide(p.mesh.scale);
+      attr.setXYZ(i,vu.x,vu.y,vu.z);
     }
     if(indices&&indices.length){attr.updateRange.offset=minIndex*3;attr.updateRange.count=(maxIndex-minIndex+1)*3;}
     else{attr.updateRange.offset=0;attr.updateRange.count=-1;}
@@ -5480,9 +5446,19 @@
 
   function scorchTexture(p, nLocal, craterR) {
     try {
-      const img = p.tex.image;
-      if (!img || !img.getContext) return;
-      const w = img.width, h = img.height;
+      let img=p.tex.image;
+      if(!img?.getContext)return;
+      const w=img.width,h=img.height;
+      // Archive and generated worlds share base maps. An impact paints only
+      // its own world, even if another planet uses the same orbital texture.
+      if(p.exoplanet&&!p.privateSurface){
+        const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
+        canvas.getContext('2d').drawImage(img,0,0);
+        const texture=p.tex.clone();texture.image=canvas;texture.needsUpdate=true;
+        if(p.mesh.material.bumpMap===p.tex)p.mesh.material.bumpMap=texture;
+        p.tex=texture;p.mesh.material.map=texture;p.privateSurface=true;img=canvas;
+      }
+      if(p.exoplanet&&planetGround.body===p)planetGround.image=null;
       const x = img.getContext('2d');
       const theta = Math.acos(Math.max(-1, Math.min(1, nLocal.y)));
       let phi = Math.atan2(nLocal.z, -nLocal.x);
@@ -5561,7 +5537,7 @@
   const debris = [];
   function homePlanet() {
     if (!earth.destroyed) return earth;
-    for (const p of planets) if (!p.isStar && !p.destroyed) return p;
+    for (const p of planets) if (!p.isStar && !p.destroyed && !cloudWorld(p)) return p;
     return planets[0];
   }
   function destroyPlanet(p) {
@@ -5687,7 +5663,7 @@
   // normal map only for a world that is close enough to show surface relief.
   let nextReliefCheck=0;
   function scheduleVisibleRelief(cameraWorld,time){
-    if(pendingRelief||time<nextReliefCheck)return;
+    if(!loaderHidden||pendingRelief||time<nextReliefCheck)return;
     nextReliefCheck=time+.25;
     let body=null,best=32;
     for(const p of planets){
@@ -5699,23 +5675,27 @@
     pendingRelief=body;
     const prepare=()=>{
       pendingRelief=null;
-      if(body.destroyed||body._realNormal)return;
-      body.reliefPending=false;
-      try{
-        const material=body.mesh.material,texture=body.tex;
-        let normal=reliefNormalCache.get(texture);
-        if(!normal){
-          normal=normalFromCanvas(texture.image,2.2);
-          reliefNormalCache.set(texture,normal);
-        }
-        material.normalMap=normal;
-        material.normalScale.set(.85,.85);
-        material.bumpMap=null;
-        material.needsUpdate=true;
-      }catch(e){}
+      prepareBodyRelief(body);
     };
     if(typeof requestIdleCallback==='function')requestIdleCallback(prepare,{timeout:1000});
     else setTimeout(prepare,0);
+  }
+
+  function prepareBodyRelief(body){
+    if(body.destroyed||body._realNormal||!body.reliefPending)return;
+    body.reliefPending=false;
+    try{
+      const material=body.mesh.material,texture=body.tex;
+      let normal=reliefNormalCache.get(texture);
+      if(!normal){
+        normal=normalFromCanvas(texture.image,2.2);
+        reliefNormalCache.set(texture,normal);
+      }
+      material.normalMap=normal;
+      material.normalScale.set(.85,.85);
+      material.bumpMap=null;
+      material.needsUpdate=true;
+    }catch(e){}
   }
 
   function scheduleSkyWarmup(work){
@@ -5731,7 +5711,7 @@
     if(decoding)decoding.then(upload,upload);
     else upload();
   };
-  let skyWarmupStarted=false;
+  let skyWarmupStarted=false,skyWarmupFinished=false,skyWarmupTotal=0,skyWarmupDone=0;
   function warmSpaceRendering(){
     if(skyWarmupStarted)return;
     skyWarmupStarted=true;
@@ -5739,12 +5719,16 @@
     const warmScene=new THREE.Scene();
     const warmTarget=new THREE.WebGLRenderTarget(4,4,{depthBuffer:false});
     warmTarget.texture.encoding=renderer.outputEncoding;
-    const home=deepSkyRenderer.homeGalaxy;
-    const remote=deepSkyRenderer.galaxies.find(entry=>!entry.volume);
-    const objects=[home.volume,home.mesh,cosmicBackdrop,...starLayers,remote?.mesh].filter(Boolean);
+    const sky=deepSkyRenderer;
+    const objects=[...new Set([sky.homeGalaxy.volume,cosmicBackdrop,...starLayers,
+      ...sky.galaxies.map(g=>g.mesh),...sky.nebulae.map(n=>n.mesh),...sky.clusters.map(c=>c.mesh),
+      ...sky.backdrops.map(b=>b.points),...sky.veils.map(v=>v.mesh)].filter(Boolean))];
+    skyWarmupTotal=objects.length;
     let next=0;
     const prepare=()=>{
       const object=objects[next++].clone(false);
+      const geometry=object.geometry,{start,count}=geometry.drawRange;
+      geometry.setDrawRange(0,3);
       object.visible=true;
       object.frustumCulled=false;
       warmScene.add(object);
@@ -5754,12 +5738,62 @@
         renderer.render(warmScene,camera);
       }finally{
         renderer.setRenderTarget(target);
-        warmScene.remove(object);
+        warmScene.remove(object);geometry.setDrawRange(start,count);skyWarmupDone=next;
         if(next<objects.length)scheduleSkyWarmup(prepare);
-        else warmTarget.dispose();
+        else{warmTarget.dispose();skyWarmupFinished=true;}
       }
     };
     scheduleSkyWarmup(prepare);
+  }
+
+  const fixedWorlds=planets.filter(p=>p!==earth&&!p.emissive&&!p.isStar&&!streamedPlanets.includes(p));
+  let preparedWorlds=0,worldJob=null;
+  function prepareWorlds(){
+    if(pendingPlanetTextures||preparedWorlds===fixedWorlds.length)return;
+    const body=fixedWorlds[preparedWorlds];
+    if(!worldJob){
+      prepareBodyRelief(body);
+      for(const texture of [body.tex,body.mesh.material.normalMap,body.mesh.material.emissiveMap,body.mesh.material.roughnessMap]){
+        if(texture)renderer.initTexture(texture);
+      }
+      worldJob=planetGround.buildGlobe(body,body.mesh.geometry);
+    }
+    const deadline=performance.now()+7;
+    let step;
+    do{step=worldJob.next();}while(!step.done&&performance.now()<deadline);
+    if(step.done){
+      planetGround.preparedGlobes.set(body,step.value);
+      preparedWorlds++;worldJob=null;
+    }
+  }
+
+  let terrainBuffersReady=false;
+  function warmTerrainBuffers(tiles){
+    if(terrainBuffersReady)return true;
+    // Submit every section, including the hemisphere behind the camera, and
+    // the landing tiles in every direction before revealing the first frame.
+    const warmScene=new THREE.Scene(),material=new THREE.MeshBasicMaterial();
+    const target=new THREE.WebGLRenderTarget(1,1),previous=renderer.getRenderTarget();
+    const ranges=new Map();
+    function prepare(geometry){
+      if(!geometry||ranges.has(geometry))return;
+      ranges.set(geometry,{...geometry.drawRange});
+      geometry.setDrawRange(0,3);
+      const mesh=new THREE.Mesh(geometry,material);
+      mesh.frustumCulled=false;warmScene.add(mesh);
+    }
+    for(const section of earthGlobe.sections)prepare(section.geometry);
+    prepare(earthGlobe.orbit);
+    for(const body of fixedWorlds){prepare(body.mesh.geometry);prepare(planetGround.preparedGlobes.get(body));}
+    for(const key of tiles.committedKeys)tiles.tiles.get(key).group.traverse(o=>prepare(o.geometry));
+    try{
+      renderer.setRenderTarget(target);renderer.render(warmScene,camera);
+      terrainBuffersReady=true;
+    }finally{
+      for(const [geometry,range] of ranges)geometry.setDrawRange(range.start,range.count);
+      renderer.setRenderTarget(previous);target.dispose();material.dispose();
+    }
+    return terrainBuffersReady;
   }
 
   // ---------- Main loop ----------
@@ -5782,7 +5816,7 @@
     worldScale:'1:'+metersPerUnit,earthRadius:earth.r,earthOrbit:earth.orbit.R,moonOrbit:moon.orbit.R,
     drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,
     points:renderer.info.render.points,pixelRatio:renderer.getPixelRatio(),
-    terrainTiles:earthSurfaceTiles.tiles.size,regionalTerrainKm:earthRegional?.coverageKm||0,body:groundPlanet.name,
+    terrainTiles:earthSurfaceTiles.tiles.size,body:groundPlanet.name,
     grounded,verticalSpeed:vel.dot(smoothUp),throttle:flightThrottle,
     thrustDirection:activeThrustDirection.toArray(),
     surfaceAltitude:pos.distanceTo(groundPlanet.center)-groundPlanet.r,
@@ -5882,7 +5916,9 @@
       const gp = airCarry;
       if (gp.orbit) pos.add(tmpV.copy(gp.center).sub(gp.prevCenter));
       if (gp.spinW) {
-        const qs = tmpQ.setFromAxisAngle(gp.spinAxis, gp.spinW * simdt);
+        const orbit=gp===moon?eventMoonOrbit:null;
+        const qs=tmpQ.setFromAxisAngle(orbit?.axis||gp.spinAxis,(orbit?.rate??gp.spinW)*simdt);
+        if(grounded){groundMotion.applyQuaternion(qs);landingSlide.applyQuaternion(qs);}
         pos.sub(gp.center).applyQuaternion(qs).add(gp.center);
         vel.applyQuaternion(qs);
         up.applyQuaternion(qs);
@@ -5922,7 +5958,7 @@
     let distSurf = Infinity, nearestP = planets[0];
     for (const p of planets) {
       let pr = p.r;
-      if (p.craters) {
+      if (p.craters || (p!==earth&&!p.emissive&&pos.distanceToSquared(p.center)<(1.5*p.r)**2)) {
         pr = surfaceR(p, tmpV.copy(pos).sub(p.center).normalize());
         if (pr < 0) pr = p.r * 0.02;
       }
@@ -5995,20 +6031,25 @@
       const rolling=landingPose.roll&&landingAge<.77;
       const desiredGround=frameScratch.groundDesired.copy(mv).multiplyScalar(rolling?0:speed);
       const changingDirection=groundMotion.lengthSq()>.01&&desiredGround.lengthSq()>.01&&groundMotion.dot(desiredGround)<0;
-      const response=desiredGround.lengthSq()>.01?(changingDirection?10.5:(earthInWater?2.8:5.8)):(earthInWater?3.6:7.5);
+      const dryBraking=groundPlanet===earth?7.5:22;
+      const response=desiredGround.lengthSq()>.01?(changingDirection?10.5:(earthInWater?2.8:5.8)):(earthInWater?3.6:dryBraking);
       groundMotion.lerp(desiredGround,1-Math.exp(-response*dt));
       groundMotion.addScaledVector(preN,-groundMotion.dot(preN));
       if(groundMotion.lengthSq()<.0004)groundMotion.set(0,0,0);
       groundSpeedNow=groundMotion.length();
       pos.addScaledVector(groundMotion,dt);
       if(landingSlide.lengthSq()>.001){
-        pos.addScaledVector(landingSlide,dt);
         landingSlide.addScaledVector(preN,-landingSlide.dot(preN));
         const slideSpeed=landingSlide.length();
         // Coulomb-style surface friction removes a fixed amount of speed per
         // second, unlike exponential damping which made every landing snap.
-        const frictionAccel=Math.max(.8,groundPlanet.g*(rolling?1.35:earthInWater?1.3:.68));
+        const grip=groundPlanet===earth?.8:(rolling?14:22);
+        const frictionAccel=Math.max(grip,groundPlanet.g*(rolling?1.35:earthInWater?1.3:.68));
         const nextSlideSpeed=Math.max(0,slideSpeed-frictionAccel*dt);
+        if(slideSpeed>0){
+          const slideTime=Math.min(dt,slideSpeed/frictionAccel);
+          pos.addScaledVector(landingSlide,slideTime*(slideSpeed+nextSlideSpeed)/(2*slideSpeed));
+        }
         if(nextSlideSpeed>0)landingSlide.multiplyScalar(nextSlideSpeed/slideSpeed);
         else landingSlide.set(0,0,0);
       }else landingSlide.set(0,0,0);
@@ -6065,7 +6106,7 @@
           }
           if(airCarry)navFrame.sub(frameVel(airCarry,pos,navVelocity));
         }
-        const landing=!(target.deadly||target.isStar||target.blackhole||giantWorlds.has(target)||target.props==='giant');
+        const landing=!(target.deadly||target.isStar||target.blackhole||cloudWorld(target));
         let arrivalRadius=target.r*(target.blackhole?24:landing?1:3.4);
         if(landing){
           // Resolve the actual ground in the arrival corridor. At range use a
@@ -6164,11 +6205,14 @@
       if(thrusting)lastFacing.lerp(h,1-Math.exp(-4*dt)).normalize();
       // while coasting the heading is kept — no sudden direction snaps
 
+      const travelThisFrame=pos.distanceTo(prevPos);
       for (const p of planets) {
         if (jumpGrace > 0 && p === groundPlanet) continue; // just launched off it
         const n = tmpV.copy(pos).sub(p.center);
         const d = n.length();
         n.normalize();
+        // A segment farther than the complete body's bounding sphere cannot hit its relief.
+        if(d>p.r*1.35+PLAYER_FEET+travelThisFrame)continue;
         const sr0 = surfaceR(p, n);
         if (sr0 < 0) continue; // open tunnel: fall straight through
         const surf = sr0 + PLAYER_FEET;
@@ -6186,9 +6230,9 @@
 
     // Stream from the final post-physics position. Updating before movement
     // left the terrain one frame behind exactly when landing at high speed.
-    const terrainStart=profileEnabled||earthRegional?performance.now():0;
+    const terrainStart=profileEnabled?performance.now():0;
     const terrainChanged=(!overview||overviewDist<600)&&
-      updateEarthSurfaceTiles(fullScaleTerrain&&!grounded?vel.length():0,loaderHidden?2.5:8,null,!loaderHidden);
+      updateEarthSurfaceTiles(fullScaleTerrain&&!grounded?vel.length():0,loaderHidden?2.5:8);
     if(terrainChanged&&grounded&&groundPlanet===earth&&!earthInWater&&!earth.craters?.length){
       const contact=earthLoadedSurfaceRadius(earthTileN);
       if(contact!==null){
@@ -6200,7 +6244,10 @@
         prevPos.copy(pos);
       }
     }
-    if(earthRegional&&loaderHidden&&!document.hidden)updateEarthRegionalTerrain(dt,terrainStart+3);
+    const detailBody=grounded?groundPlanet:nearestP;
+    planetGround.update(detailBody!==earth&&!detailBody.emissive&&!detailBody.destroyed&&
+      (!overview||overviewDist<18000)&&pos.distanceToSquared(detailBody.center)<(detailBody.r*1.5+18500)**2
+      ?detailBody:null,pos,elapsed,terrainRadiusPreference);
     if(profileEnabled)profileTerrain=performance.now()-terrainStart;
 
     // ---------- Local lighting at the astronaut ----------
@@ -6462,7 +6509,7 @@
       flightLocalDirection.copy(activeThrustDirection).applyQuaternion(flightInverse);
       player.scale.setScalar(PSCALE);
       let animationHeight=grounded?0:Infinity;
-      if(!grounded&&!nearestP.deadly&&distSurf<500){
+      if(!grounded&&!nearestP.deadly&&distSurf<500&&!cloudWorld(nearestP)){
         frameScratch.playerForward.copy(pos).sub(nearestP.center).normalize();
         const animationSurface=surfaceR(nearestP,frameScratch.playerForward);
         if(animationSurface>=0)animationHeight=Math.max(0,pos.distanceTo(nearestP.center)-animationSurface-PLAYER_FEET);
@@ -6579,7 +6626,7 @@
         const head = tmpV2.copy(pos).addScaledVector(smoothUp, 1.6);
         const boom = tmpV.copy(camera.position).add(pos).sub(head);
         const boomLen = boom.length();
-        if (boomLen > 0.001 && p.craters) {
+        if (boomLen > 0.001 && !cloudWorld(p) && (p.craters||planetGround.mesh&&planetGround.body===p)) {
           boom.divideScalar(boomLen);
           let allow = boomLen;
           for (let s2 = 1; s2 <= 12; s2++) {
@@ -6592,7 +6639,7 @@
           if (allow < boomLen) {
             camera.position.copy(head).addScaledVector(boom, Math.max(allow, 2)).sub(pos);
           }
-        } else if (boomLen > 0.001) {
+        } else if (boomLen > 0.001 && !cloudWorld(p)) {
           // simple radial clamp on pristine planets
           const camWorld = tmpV3.copy(camera.position).add(pos);
           const d = camWorld.distanceTo(p.center);
@@ -6607,7 +6654,7 @@
         const camWorld=tmpV3.copy(camera.position).add(pos);
         const camN=tmpV.copy(camWorld).sub(p.center);
         const camRadius=camN.length();
-        if(camRadius>0&&distSurf<worldSize(5000)){
+        if(camRadius>0&&distSurf<worldSize(5000)&&!cloudWorld(p)){
           camN.divideScalar(camRadius);
           const camGround=surfaceR(p,camN);
           if(camGround>=0&&camRadius<camGround+1.25){
@@ -6872,7 +6919,14 @@
     earthTileRotation.makeRotationFromQuaternion(earth.mesh.quaternion).invert();
     earthTilePlanetInverse.value.setFromMatrix4(earthTileRotation);
     if (stylePass) stylePass.uniforms.time.value = elapsed;
-    const landingAreaReady=!loaderHidden&&earthCameraCutaway.value>=0&&
+    if(!loaderHidden){warmSpaceRendering();prepareWorlds();}
+    const tiles=earthSurfaceTiles;
+    const localRangeReady=tiles.committedGrid?.radius===tiles.activeRadius&&
+      tiles.committedSignature===tiles.pendingSignature&&tiles.committedKeys.size>0;
+    const worldsReady=preparedWorlds===fixedWorlds.length&&!pendingPlanetTextures;
+    const distantRangeReady=worldsReady&&localRangeReady&&warmTerrainBuffers(tiles);
+    const skyReady=skyWarmupFinished&&(!deepSkyRenderer.homeGalaxy.panoramaUrl||deepSkyRenderer.homeGalaxy.panoramaSettled);
+    const landingAreaReady=!loaderHidden&&!suitLoading&&skyReady&&localRangeReady&&distantRangeReady&&earthCameraCutaway.value>=0&&
       earthLoadedSurfaceRadius(tmpV.copy(pos).sub(earth.center).normalize()
         .applyQuaternion(tmpQ.copy(earth.mesh.quaternion).invert()))!==null;
     // Warm shaders behind the loading screen without competing with terrain
@@ -6880,6 +6934,14 @@
     if(!loaderHidden&&!landingAreaReady){
       if(elapsed<nextLoadingDraw)return;
       nextLoadingDraw=elapsed+.15;
+      if(earthElevation.ready&&!earthLoadFailed){
+        const total=tiles.pendingBuilds.length;
+        const fraction=localRangeReady?1:total?tiles.nextBuild/total:0;
+        loadBar.style.width=(55+Math.round(15*fraction+20*preparedWorlds/fixedWorlds.length+8*skyWarmupDone/Math.max(1,skyWarmupTotal)))+'%';
+        loadText.textContent=!localRangeReady?'Preparing the full terrain range…':
+          pendingPlanetTextures?'Loading planetary textures…':!worldsReady?'Preparing planets '+preparedWorlds+' / '+fixedWorlds.length+'…':
+          !skyReady?'Preparing stars and galaxies '+skyWarmupDone+' / '+skyWarmupTotal+'…':'Finishing the starting scene…';
+      }
     }
     if(blackhole.passActive){
       const effectRadius=blackhole.effectRadiusPx;
@@ -6928,7 +6990,9 @@
     if(profileEnabled)profileRender=performance.now();
     renderer.render(scene, camera);
     if(landingAreaReady){
-      warmSpaceRendering();
+      // Finish the submitted uploads and the first full frame while the
+      // overlay still owns the screen. This barrier runs only at startup.
+      renderer.getContext().finish();
       hideLoader();
     }
     if(profileEnabled&&elapsed>5){

@@ -490,10 +490,20 @@
       // A one-component position attribute is sufficient: WebGL supplies zero
       // for the unused y/z components of the shader's vec3 position. This cuts
       // galaxy vertex memory and upload bandwidth by two thirds.
-      const positions=new Float32Array(initialCount);
-      for(let i=0;i<initialCount;i++)positions[i]=i;
+      const capacityLimit=Math.min(count,spec.capacityLimit||(spec.homeGalaxy?initialCount:48000));
+      const capacity=independentSeeds?initialCount:Math.max(initialCount,capacityLimit);
+      // Distant galaxies use the same numeric IDs, with their own seed and
+      // draw range. Upload each size once, before approaching any galaxy.
+      this.starIdBuffers??=new Map();
+      let idBuffer=this.starIdBuffers.get(capacity);
+      if(!idBuffer){
+        const positions=new Float32Array(capacity);
+        for(let i=0;i<capacity;i++)positions[i]=i;
+        idBuffer=new THREE.BufferAttribute(positions,1);
+        this.starIdBuffers.set(capacity,idBuffer);
+      }
       const geometry=new THREE.BufferGeometry();
-      geometry.setAttribute('position',new THREE.BufferAttribute(positions,1));
+      geometry.setAttribute('position',idBuffer);
       if(independentSeeds)geometry.setAttribute('randomSeed',new THREE.BufferAttribute(buildIndependentSeeds(initialCount),4,true));
       geometry.boundingSphere=new THREE.Sphere(new THREE.Vector3(),spec.radius*1.08);
       geometry.setDrawRange(0,initialCount);
@@ -705,11 +715,10 @@
         searchAliases:spec.aliases||[],mesh:points,starSamples:count,estimatedStars:spec.estimatedStars||null,
         planetsPerStar:spec.planetsPerStar||0,homeGalaxy:!!spec.homeGalaxy,
         archiveData:{distanceLy:spec.distanceLy,estimatedStars:spec.estimatedStars||null,source:spec.source||'NASA'}};
-      const capacityLimit=Math.min(count,spec.capacityLimit||(spec.homeGalaxy?260000:48000));
-      this.galaxies.push({body:body,mesh:points,material:material,geometry:geometry,maxCount:count,capacity:initialCount,
+      this.galaxies.push({body:body,mesh:points,material:material,geometry:geometry,maxCount:count,capacity,
         capacityLimit:capacityLimit,volume,panoramaUrl:spec.panoramaUrl,panoramaRequested:false,panoramaStart:null,
         observer,inverseRotation:observer?points.quaternion.clone().invert():null,
-        expanding:false,lastDrawCount:0,lastLodTime:-Infinity});
+        lastDrawCount:0,lastLodTime:-Infinity});
       if(spec.homeGalaxy){
         this.homeGalaxyBody=body;
         this.homeGalaxy=this.galaxies[this.galaxies.length-1];
@@ -724,10 +733,11 @@
         texture.wrapS=this.THREE.RepeatWrapping;
         const useTexture=()=>{
           entry.volume.material.uniforms.galacticPanorama.value=texture;
+          entry.panoramaSettled=true;
         };
         if(this.preparePanoramaTexture)this.preparePanoramaTexture(texture,useTexture);
         else useTexture();
-      },undefined,()=>{}); // Keep the procedural sky if the photo is unavailable.
+      },undefined,()=>{entry.panoramaSettled=true;}); // The procedural sky is the ready fallback.
     }
 
     preloadHomePanorama() {
@@ -835,22 +845,6 @@
         const lod=angular>.18?1:angular>.07?.62:angular>.02?.24:angular>.006?.08:.018;
         const baseDesired=Math.min(entry.capacityLimit,Math.max(384,Math.floor(entry.capacityLimit*lod)));
         const desiredCount=Math.max(384,Math.floor(baseDesired*this.densityScale));
-        // Far galaxies start with a compact sample. Crossing their approach
-        // threshold streams the complete deterministic population during an
-        // idle slice, so millions of points never block ordinary planet play.
-        const targetCapacity=entry.capacityLimit;
-        const shouldExpand=angular>.07&&entry.capacity<targetCapacity;
-        if(shouldExpand&&!entry.expanding){
-          entry.expanding=true;
-          const expand=()=>{
-            const ids=new Float32Array(targetCapacity);
-            for(let i=0;i<targetCapacity;i++)ids[i]=i;
-            entry.geometry.setAttribute('position',new THREE.BufferAttribute(ids,1));
-            entry.capacity=targetCapacity;entry.expanding=false;entry.lastDrawCount=-1;
-          };
-          if(typeof requestIdleCallback==='function')requestIdleCallback(expand,{timeout:900});
-          else setTimeout(expand,0);
-        }
         // LOD draw-range changes are deliberately throttled. Updating 100
         // BufferGeometry ranges every animation frame caused driver stalls during
         // intergalactic travel even when most galaxies were only a few pixels.
