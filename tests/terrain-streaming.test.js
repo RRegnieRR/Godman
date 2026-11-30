@@ -201,9 +201,11 @@ assert.equal(compactBudget.builds(),1,'The compact scale did not resume its pend
 // first gameplay frame must not reveal a wider ring or replace coarse tiles.
 for(const scale of [1,10])for(const radius of [3,5,7]){
  const start=fixture(source,scale);
- start.tiles.activeRadius=scale===10?Math.min(radius,5):radius;
+ const configured=vm.runInNewContext(source.match(/const walkingTerrainRadius=([^;]+);/)[1],{fullScaleTerrain:scale===10});
+ start.tiles.activeRadius=configured(radius);
+ assert.equal(start.tiles.activeRadius,2*(scale===10?Math.min(radius,5):radius));
  let ready=false;
- for(let i=0;i<500&&!ready;i++){
+ for(let i=0;i<800&&!ready;i++){
    ready=start.tick(0,8,null,true);
    if(!ready)assert.equal(start.tiles.committedKeys.size,0);
  }

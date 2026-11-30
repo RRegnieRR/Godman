@@ -55,7 +55,7 @@
   const terrainRangeControl=document.getElementById('setTerrainRange');
   const fullScaleTerrain=metersPerUnit===1;
   const earthTileSize=fullScaleTerrain?1440:480;
-  const walkingTerrainRadius=radius=>fullScaleTerrain?Math.min(radius,5):radius;
+  const walkingTerrainRadius=radius=>2*(fullScaleTerrain?Math.min(radius,5):radius);
   let terrainRadiusPreference=fullScaleTerrain?CONFIG.terrain.maxRadius:CONFIG.terrain.defaultRadius;
   try{
     const savedTerrainRadius=parseInt(localStorage.getItem('godman_terrain_radius'),10);
@@ -4309,7 +4309,7 @@
       edge:Math.cos(THREE.MathUtils.degToRad(radius)),inner:Math.cos(THREE.MathUtils.degToRad(radius*.55))};
   });
   const earthSurfaceTiles={
-    tiles:new Map(),tileSize:earthTileSize,lodSegments:fullScaleTerrain?[256,128,64,32,16]:[128,64,32,16],
+    tiles:new Map(),tileSize:earthTileSize,lodSegments:fullScaleTerrain?[256,128,64,32,16,8]:[128,64,32,16,8],
     activeRadius:walkingTerrainRadius(terrainRadiusPreference),frame:0,
     committedKeys:new Set(),committedCenter:new THREE.Vector3(0,1,0),committedSignature:'',
     pendingKeys:new Set(),pendingCenter:new THREE.Vector3(0,1,0),pendingSignature:'',
@@ -4975,6 +4975,7 @@
         const ring=d<=(fullScaleTerrain?1:2)?0:(d<=12?1:(d<=36?2:3));
         let lod=fullScaleTerrain&&d>0?ring+1:ring;
         if(flightLod)lod=Math.max(3,ring+1);
+        if(d>49)lod=fullScaleTerrain?5:4;
         const cell=ix+':'+iy,old=requested.get(cell);
         if(!old||d<old.d)requested.set(cell,{ix,iy,lod,d});
       }
@@ -6245,9 +6246,17 @@
       }
     }
     const detailBody=grounded?groundPlanet:nearestP;
-    planetGround.update(detailBody!==earth&&!detailBody.emissive&&!detailBody.destroyed&&
+    const surfaceChanged=planetGround.update(detailBody!==earth&&!detailBody.emissive&&!detailBody.destroyed&&
       (!overview||overviewDist<18000)&&pos.distanceToSquared(detailBody.center)<(detailBody.r*1.5+18500)**2
       ?detailBody:null,pos,elapsed,terrainRadiusPreference);
+    if(surfaceChanged&&grounded&&detailBody!==earth&&!cloudWorld(detailBody)){
+      const radial=frameScratch.groundN.copy(pos).sub(detailBody.center).normalize();
+      const surface=surfaceR(detailBody,radial);
+      if(surface>0){
+        pos.copy(detailBody.center).addScaledVector(radial,surface+PLAYER_FEET);
+        prevPos.copy(pos);
+      }
+    }
     if(profileEnabled)profileTerrain=performance.now()-terrainStart;
 
     // ---------- Local lighting at the astronaut ----------

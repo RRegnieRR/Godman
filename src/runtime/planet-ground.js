@@ -70,7 +70,7 @@
       if(this.mesh){
         this.mesh.parent.remove(this.mesh);
         this.mesh.geometry.dispose();
-        this.body.mesh.material.stencilWrite=false;
+        this.body.mesh.material.stencilWrite=false;this.body.mesh.castShadow=this.globeCastShadow;
       }
       if(this.originalGlobe){
         // Keep an edited globe if an impact changed it during this visit.
@@ -90,12 +90,11 @@
       if(this.body!==body||!this.mesh)return null;
       const patch=this.mesh.userData;
       if(patch.version!==(body.terrainRevision||0)||patch.name!==body.name)return null;
-      const dot=n.dot(patch.normal);
+      const dot=n.dot(patch.gridNormal);
       if(dot<=0)return null;
       const u=body.r*n.dot(patch.east)/dot,v=body.r*n.dot(patch.north)/dot;
       if(Math.max(Math.abs(u),Math.abs(v))>patch.extent*.45)return null;
-      const axes=patch.axes;
-      function cell(value){
+      function cell(axes,value){
         let lo=0,hi=axes.length-1;
         while(hi-lo>1){
           const mid=(lo+hi)>>1;
@@ -103,8 +102,9 @@
         }
         return lo;
       }
-      const x=cell(u),y=cell(v),w=axes.length,i=y*w+x;
-      const tx=(u-axes[x])/(axes[x+1]-axes[x]),ty=(v-axes[y])/(axes[y+1]-axes[y]);
+      const axes=patch.axes,rows=patch.rows;
+      const x=cell(axes,u),y=cell(rows,v),w=axes.length,i=y*w+x;
+      const tx=(u-axes[x])/(axes[x+1]-axes[x]),ty=(v-rows[y])/(rows[y+1]-rows[y]);
       const attr=this.mesh.geometry.attributes.position,[a,b,c]=this.vertices;
       a.fromBufferAttribute(attr,i);
       b.fromBufferAttribute(attr,i+w+1).sub(a);
@@ -168,17 +168,35 @@
       mat.stencilZPass=T.ReplaceStencilOp;
       this.material=mat;
     }
-    *build(body,normal,extent,half){
+    *build(body,normal,extent,half,gridNormal){
       const T=this.T,unit=this.unit,model=body.mesh,geo=model.geometry;
       const east=new T.Vector3(0,1,0);
-      if(Math.abs(normal.y)>.96)east.set(1,0,0);
-      east.cross(normal).normalize();
-      const north=new T.Vector3().crossVectors(normal,east),dir=new T.Vector3();
-      const planeOrigin=normal.clone().multiplyScalar(body.r);
-      const anchor=normal.clone().multiplyScalar(geology.radius(body,normal,unit,this.deform)),point=new T.Vector3();
-      const width=half*2+1,count=width*width;
+      if(Math.abs(gridNormal.y)>.96)east.set(1,0,0);
+      east.cross(gridNormal).normalize();
+      const north=new T.Vector3().crossVectors(gridNormal,east),dir=new T.Vector3();
+      const planeOrigin=gridNormal.clone().multiplyScalar(body.r);
+      const anchor=gridNormal.clone().multiplyScalar(geology.radius(body,gridNormal,unit,this.deform)),point=new T.Vector3();
+      // Refine fixed intervals of the same tangent plane. Walking changes
+      // which intervals split, but never translates existing ground samples.
+      const projection=body.r/normal.dot(gridNormal);
+      function axis(projected){
+        const focus=Math.round(projected);
+        const result=[-extent],walking=half>=40;
+        const spacing=walking?.5:12,neighbors=walking?5:3;
+        function split(lo,hi){
+          const span=hi-lo;
+          if(span>spacing&&Math.max(lo-focus,focus-hi)<span*neighbors){
+            const mid=(lo+hi)*.5;
+            split(lo,mid);split(mid,hi);
+          }else result.push(hi);
+        }
+        split(-extent,extent);
+        return result;
+      }
+      const axes=axis(projection*normal.dot(east)),rows=axis(projection*normal.dot(north));
+      const width=axes.length,height=rows.length,count=width*height;
       const positions=new Float32Array(count*3),colors=new Float32Array(count*3);
-      const indices=new Uint16Array((width-1)**2*6);
+      const indices=new (count>65535?Uint32Array:Uint16Array)((width-1)*(height-1)*6);
       const tex=body.tex?.image;
       if(this.image!==tex){
         this.image=tex;this.pixels=null;
@@ -188,10 +206,7 @@
       }
       const channels=['r','g','b'],surface={tone:1};
       const pixels=this.pixels,palette=new T.Color(body.propColor||0x999995);
-      const color=new T.Color(),exoTint=new T.Color(),axes=[],scale=model.scale;
-      // Exponentially spaced samples keep sub-metre triangles at the feet.
-      const growth=Math.log1p(extent/4);
-      for(let i=-half;i<=half;i++)axes.push(Math.sign(i)*4*Math.expm1(Math.abs(i)/half*growth));
+      const color=new T.Color(),exoTint=new T.Color(),scale=model.scale;
       const a=new T.Vector3(),b=new T.Vector3(),c=new T.Vector3(),hit=new T.Vector3();
       const ray=new T.Ray(new T.Vector3(),new T.Vector3()),attr=geo.attributes.position;
       const {widthSegments:w,heightSegments:h}=geo.parameters;
@@ -211,18 +226,17 @@
         }
         return body.r;
       }
-      for(let y=0;y<width;y++){
+      for(let y=0;y<height;y++){
         for(let x=0;x<width;x++){
           const i=y*width+x;
-          dir.copy(planeOrigin).addScaledVector(east,axes[x]).addScaledVector(north,axes[y]).normalize();
+          dir.copy(planeOrigin).addScaledVector(east,axes[x]).addScaledVector(north,rows[y]).normalize();
           let r=geology.radius(body,dir,unit,this.deform,surface);
-          const edge=Math.max(Math.abs(axes[x]),Math.abs(axes[y]))/extent;
+          const edge=Math.max(Math.abs(axes[x]),Math.abs(rows[y]))/extent;
           if(edge>.55){
             const t=T.MathUtils.smoothstep(edge,.55,1);
             r=T.MathUtils.lerp(r,globeRadius()-.03,t);
           }
           point.copy(dir).multiplyScalar(r).sub(anchor);
-          if(x===half&&y===half)point.set(0,0,0);
           point.toArray(positions,i*3);
           if(pixels){
             // The texture is wrapped on the sphere before the model is stretched.
@@ -244,7 +258,7 @@
           if(body.exoplanet)color.multiply(geology.exoTint(body.exoplanet,dir,exoTint));
           const variation=1+.14*Math.tanh((r-body.r)/Math.max(1,unit*170))*(1-edge);
           color.multiply(model.material.color).multiplyScalar(variation*T.MathUtils.lerp(surface.tone,1,T.MathUtils.smoothstep(edge,.55,1))).toArray(colors,i*3);
-          if(x+1<width&&y+1<width){
+          if(x+1<width&&y+1<height){
             const j=(y*(width-1)+x)*6;
             indices[j]=i;indices[j+1]=i+1;indices[j+2]=i+width+1;
             indices[j+3]=i;indices[j+4]=i+width+1;indices[j+5]=i+width;
@@ -256,7 +270,7 @@
       geometry.setAttribute('position',new T.BufferAttribute(positions,3));
       geometry.setAttribute('color',new T.BufferAttribute(colors,3));
       geometry.setIndex(new T.BufferAttribute(indices,1));geometry.computeVertexNormals();geometry.computeBoundingSphere();
-      return {geometry,anchor,axes,east,north,normal};
+      return {geometry,anchor,axes,rows,east,north,normal,gridNormal};
     }
     *buildGlobe(body,source){
       const T=this.T,geometry=new T.SphereGeometry(source.parameters.radius,body.name==='Moon'?384:192,body.name==='Moon'?256:128);
@@ -321,13 +335,13 @@
       if(!withinPatch){
         if(this.mesh){
           this.mesh.parent.remove(this.mesh);this.mesh.geometry.dispose();this.mesh=null;
-          body.mesh.material.stencilWrite=false;
+          body.mesh.material.stencilWrite=false;body.mesh.castShadow=this.globeCastShadow;
         }
         this.pending=null;return;
       }
       if(performance.now()>=deadline)return;
       if(!this.material)this.createMaterial();
-      const extent=Math.min(body.r*.36,Math.max(1800,range*4500*this.unit));
+      const extent=Math.min(body.r*.72,Math.max(3600,range*9000*this.unit));
       const altitude=Math.max(0,distance-radius);
       const cruising=this.fastFlight&&altitude>35;
       const half=cruising?22+range:40+range*2;
@@ -338,7 +352,9 @@
       if(valid(current)&&current.normal.distanceTo(n)*body.r<tolerance&&!this.pending)return;
       if(!valid(this.pending)||this.pending.normal.distanceTo(n)*body.r>extent*.45){
         const normal=n.clone();
-        this.pending={name:body.name,extent,version,normal,half,globe:body.mesh.geometry,image:body.tex?.image,job:this.build(body,normal,extent,half)};
+        const gridNormal=current&&current.name===body.name&&current.gridNormal.distanceTo(n)*body.r<extent*.22
+          ?current.gridNormal:normal;
+        this.pending={name:body.name,extent,version,normal,half,globe:body.mesh.geometry,image:body.tex?.image,job:this.build(body,normal,extent,half,gridNormal)};
       }
       const task=this.pending;
       let step;
@@ -349,6 +365,7 @@
       const {geometry,anchor}=step.value;
       if(this.mesh){this.mesh.geometry.dispose();this.mesh.geometry=geometry;}
       else{
+        this.globeCastShadow=body.mesh.castShadow;body.mesh.castShadow=false;
         this.mesh=new this.T.Mesh(geometry,this.material);this.mesh.renderOrder=-30;
         this.mesh.receiveShadow=true;body.mesh.add(this.mesh);
       }
@@ -368,6 +385,7 @@
       const mat=body.mesh.material;
       mat.stencilWrite=true;mat.stencilRef=2;mat.stencilFuncMask=2;
       mat.stencilFunc=this.T.NotEqualStencilFunc;mat.stencilWriteMask=0xff;
+      return true;
     }
   }
   g.GodmanPlanetGround=PlanetGround;

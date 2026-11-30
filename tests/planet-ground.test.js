@@ -100,7 +100,18 @@ for(const unit of [.1,1]){
     settle(ground,p,pos,built);
     assert.ok(Math.abs(ground.contact(p,pole)-geology.radius(p,pole,unit,cr=>-cr.depth))<.002,`${name} ${unit}: ${ground.contact(p,pole)} vs ${geology.radius(p,pole,unit,cr=>-cr.depth)}`);
     const next=pole.clone().addScaledVector(patch.east,110/p.r).normalize().multiplyScalar(pos.length());
+    const old=ground.mesh.userData;
     settle(ground,p,next,mesh.geometry);
+    const moved=ground.mesh.userData;
+    assert.ok(moved.anchor.equals(old.anchor),'Walking translated the terrain under the observer');
+    assert.equal(moved.extent,Math.min(p.r*.72,2*Math.max(1800,5*4500*unit)));
+    const u=old.axes.at(-2),v=old.rows.at(-2);
+    function vertexAt(data,x,y){
+      const ix=data.axes.indexOf(x),iy=data.rows.indexOf(y);
+      assert.ok(ix>=0&&iy>=0);
+      return new T.Vector3().fromBufferAttribute(data.geometry.attributes.position,iy*data.axes.length+ix);
+    }
+    assert.ok(vertexAt(moved,u,v).equals(vertexAt(old,u,v)),'The distant ground shifted during a walking update');
     ground.update(null,pos,0,5);
     assert.equal(ground.mesh,null);assert.equal(p.mesh.children.length,0);
     assert.equal(p.mesh.geometry,original);assert.equal(p.mesh.material.stencilWrite,false);
@@ -124,7 +135,9 @@ for(const unit of [.1,1]){
   for(let i=0;i<240;i++)frame(true);
   assert.ok(ground.mesh.geometry.index.count<fine/2,'Fast flight kept walking mesh density');
   for(let i=0;i<150;i++)frame(false);
-  assert.equal(ground.mesh.geometry.index.count,fine,'Braking failed to restore walking detail');
+  const patch=ground.mesh.userData;
+  assert.ok(ground.mesh.geometry.index.count>=fine*.8,'Braking failed to restore walking detail');
+  assert.ok(Math.min(...patch.axes.slice(1).map((v,i)=>v-patch.axes[i]))<=.5);
 }
 console.log('PASS: planetary profiles, scale invariance, polar terrain, ellipsoid contact, impacts, local resolution, streaming and orbital cleanup.');
 
