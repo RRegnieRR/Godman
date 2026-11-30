@@ -4663,8 +4663,8 @@
     const base=sampleEarthElevationRaster(n);
     return earth.r+base+earthFineReliefLocal(n,base)+earthCraterDispLocal(n);
   });
-  function* createEarthSurfaceTile(ix,iy,lonCells,latCells,lod){
-    const key=ix+':'+iy+':'+lod;if(earthSurfaceTiles.tiles.has(key))return earthSurfaceTiles.tiles.get(key);
+  function* createEarthSurfaceTile(ix,iy,lonCells,latCells,lod,key=ix+':'+iy+':'+lod){
+    if(earthSurfaceTiles.tiles.has(key))return earthSurfaceTiles.tiles.get(key);
     const lonStep=Math.PI*2/lonCells,latStep=Math.PI/latCells,lon0=ix*lonStep,lat0=-Math.PI*.5+iy*latStep;
     const lonC=lon0+lonStep*.5,latC=lat0+latStep*.5,cl=Math.cos(latC),center=V3(-Math.cos(lonC)*cl,Math.sin(latC),Math.sin(lonC)*cl).normalize();
     const anchorBase=sampleEarthElevationRaster(center),anchor=earth.r+anchorBase+earthFineReliefLocal(center,anchorBase);
@@ -4774,7 +4774,7 @@
     for(let j=1;j<=S;j++)perimeter.push(j*N+S);
     for(let i=S-1;i>=0;i--)perimeter.push(S*N+i);
     for(let j=S-1;j>0;j--)perimeter.push(j*N);
-    const skirtDepth=fullScaleTerrain?earthSurfaceTiles.tileSize/S*.67:(lod===0?2.5:lod===1?5:lod===2?9:14);
+    const skirtDepth=fullScaleTerrain?latStep*earth.r/S*.67:(lod===0?2.5:lod===1?5:lod===2?9:14);
     const skirtGeo=new THREE.BufferGeometry();
     const skirtVertices=perimeter.length*2,skirtIndices=new Uint16Array(perimeter.length*6);
     for(let e=0;e<perimeter.length;e++){
@@ -4813,7 +4813,7 @@
   }
   const earthDeformDir=new THREE.Vector3(),earthDeformPoint=new THREE.Vector3(),earthDeformNormal=new THREE.Vector3();
   function refreshEarthTileDeformation(tile,cr){
-    const tileReach=earthSurfaceTiles.tileSize*.78;
+    const tileReach=Math.PI*earth.r/tile.latCells*.78;
     if(tile.center.distanceTo(cr.n)*earth.r>cr.R*1.35+tileReach)return;
     const groundAttr=tile.mesh.geometry.attributes.earthGround;
     const attr=tile.mesh.geometry.attributes.position,normalAttr=tile.mesh.geometry.attributes.normal,meltStrengthAttr=tile.mesh.geometry.attributes.earthMeltStrength,meltBirthAttr=tile.mesh.geometry.attributes.earthMeltBirth;
@@ -4907,8 +4907,8 @@
       }
     }
     const active=terrainReady&&altitude<5000;
-    const fastFlightBlend=fullScaleTerrain?THREE.MathUtils.smoothstep(flightSpeed,430,630):0;
-    const flightLod=fullScaleTerrain&&altitude>(earthSurfaceTiles.flightLod?30:55)&&
+    const fastFlightBlend=THREE.MathUtils.smoothstep(flightSpeed,430,630);
+    const flightLod=!site&&(altitude>(earthSurfaceTiles.flightLod?30:55)||flightSpeed>430)&&
       flightSpeed>(earthSurfaceTiles.flightLod?75:110);
     if(!warming){
       earthSurfaceTiles.flightLod=flightLod;
@@ -4935,17 +4935,22 @@
       return;
     }
     let lon=Math.atan2(earthTileN.z,-earthTileN.x);if(lon<0)lon+=Math.PI*2;const lat=Math.asin(Math.max(-1,Math.min(1,earthTileN.y)));
-    const angular=earthSurfaceTiles.tileSize/earth.r,lonCells=Math.ceil(Math.PI*2/angular),latCells=Math.ceil(Math.PI/angular),lonStep=Math.PI*2/lonCells,latStep=Math.PI/latCells;
+    // Group sixteen walking cells into one flight tile. The same physical
+    // footprint can track a moving pilot with far fewer builds and draws.
+    const cellScale=flightLod?4:1;
+    const angular=cellScale*earthSurfaceTiles.tileSize/earth.r,lonCells=Math.ceil(Math.PI*2/angular),latCells=Math.ceil(Math.PI/angular),lonStep=Math.PI*2/lonCells,latStep=Math.PI/latCells;
     const gridX=lon/lonStep,gridY=(lat+Math.PI*.5)/latStep;
     let cx=Math.floor(gridX),cy=Math.max(0,Math.min(latCells-1,Math.floor(gridY)));
-    if(!site&&earthSurfaceTiles.pendingSignature){
+    if(!site&&earthSurfaceTiles.pendingSignature&&earthSurfaceTiles.planScale===cellScale){
       // Keep one terrain plan while the player skims a cell boundary.
       const dx=(gridX-earthSurfaceTiles.planX-.5+lonCells*1.5)%lonCells-lonCells*.5;
-      if(Math.abs(dx)<.53)cx=earthSurfaceTiles.planX;
-      if(Math.abs(gridY-earthSurfaceTiles.planY-.5)<.53)cy=earthSurfaceTiles.planY;
+      const finishing=earthSurfaceTiles.pendingSignature!==earthSurfaceTiles.committedSignature;
+      const margin=flightLod&&finishing?1.4:.53;
+      if(Math.abs(dx)<margin)cx=earthSurfaceTiles.planX;
+      if(Math.abs(gridY-earthSurfaceTiles.planY-.5)<margin)cy=earthSurfaceTiles.planY;
     }
     // Publish one complete footprint per destination, including on re-entry.
-    const radius=earthSurfaceTiles.activeRadius;
+    const radius=Math.ceil(earthSurfaceTiles.activeRadius/cellScale);
     // Latitude/longitude cells narrow toward the poles. Expand the horizontal
     // ring there so the selected distance remains approximately circular.
     const lonRadius=Math.min(radius+4,Math.max(radius,Math.ceil(radius/Math.max(.35,Math.cos(lat)))));
@@ -4960,7 +4965,7 @@
       // until the player crosses a cell or range boundary.
       if(earthSurfaceTiles.pendingSignature!==signature){
         earthSurfaceTiles.pendingSignature=signature;
-        earthSurfaceTiles.planX=cx;earthSurfaceTiles.planY=cy;
+        earthSurfaceTiles.planX=cx;earthSurfaceTiles.planY=cy;earthSurfaceTiles.planScale=cellScale;
         earthSurfaceTiles.pendingKeys=earthSurfaceTiles.committedKeys;
         earthSurfaceTiles.pendingCenter.copy(earthSurfaceTiles.committedCenter);
         earthSurfaceTiles.pendingBuilds.length=0;earthSurfaceTiles.tileTask=null;
@@ -4974,23 +4979,29 @@
         const ix=((cx+dx)%lonCells+lonCells)%lonCells,iy=Math.max(0,Math.min(latCells-1,cy+dy)),d=dx*dx+dy*dy;
         const ring=d<=(fullScaleTerrain?1:2)?0:(d<=12?1:(d<=36?2:3));
         let lod=fullScaleTerrain&&d>0?ring+1:ring;
-        if(flightLod)lod=Math.max(3,ring+1);
+        if(flightLod)lod=d<=2?3:4;
         if(d>49)lod=fullScaleTerrain?5:4;
         const cell=ix+':'+iy,old=requested.get(cell);
         if(!old||d<old.d)requested.set(cell,{ix,iy,lod,d});
       }
       // Polar rows can request a cell more than once. Keep its finest LOD.
       for(const request of requested.values()){
-        const key=request.ix+':'+request.iy+':'+request.lod;
+        const key=(flightLod?'flight:':'')+request.ix+':'+request.iy+':'+request.lod;
+        request.key=key;
         wanted.add(key);
         if(!earthSurfaceTiles.tiles.has(key))missing.push(request);
       }
       missing.sort((a,b)=>a.d-b.d||a.lod-b.lod);
+      // Continue an in-progress tile if the next footprint also needs it.
+      const currentKey=earthSurfaceTiles.pendingBuilds?.[earthSurfaceTiles.nextBuild]?.key;
+      const resume=earthSurfaceTiles.tileTask&&missing.findIndex(item=>item.key===currentKey);
+      if(Number.isInteger(resume)&&resume>=0)missing.unshift(missing.splice(resume,1)[0]);
+      else earthSurfaceTiles.tileTask=null;
       earthSurfaceTiles.pendingSignature=signature;
-      earthSurfaceTiles.planX=cx;earthSurfaceTiles.planY=cy;
+      earthSurfaceTiles.planX=cx;earthSurfaceTiles.planY=cy;earthSurfaceTiles.planScale=cellScale;
       earthSurfaceTiles.pendingKeys=wanted;
       earthSurfaceTiles.pendingBuilds=missing;
-      earthSurfaceTiles.nextBuild=0;earthSurfaceTiles.tileTask=null;
+      earthSurfaceTiles.nextBuild=0;
       const centerLon=(cx+.5)*lonStep,centerLat=-Math.PI*.5+(cy+.5)*latStep;
       const cosLat=Math.cos(centerLat);
       earthSurfaceTiles.pendingCenter.set(-Math.cos(centerLon)*cosLat,Math.sin(centerLat),Math.sin(centerLon)*cosLat);
@@ -4998,10 +5009,10 @@
     // Build outward from the player under a small per-frame budget. Ultra can
     // cover far more land without turning a single frame into a long pause.
     const {pendingBuilds,pendingKeys}=earthSurfaceTiles;
-    const buildStart=performance.now(),buildLimit=earthSurfaceTiles.activeRadius>=7?2:3;
+    const buildStart=performance.now(),buildLimit=flightLod?12:6;
     for(let i=0;i<buildLimit&&earthSurfaceTiles.nextBuild<pendingBuilds.length;i++){
       const m=pendingBuilds[earthSurfaceTiles.nextBuild];
-      const task=earthSurfaceTiles.tileTask||(earthSurfaceTiles.tileTask=createEarthSurfaceTile(m.ix,m.iy,lonCells,latCells,m.lod));
+      const task=earthSurfaceTiles.tileTask||(earthSurfaceTiles.tileTask=createEarthSurfaceTile(m.ix,m.iy,lonCells,latCells,m.lod,m.key));
       let row;
       do{row=task.next();}while(!row.done&&performance.now()-buildStart<buildBudget);
       if(!row.done)break;
@@ -6233,7 +6244,7 @@
     // left the terrain one frame behind exactly when landing at high speed.
     const terrainStart=profileEnabled?performance.now():0;
     const terrainChanged=(!overview||overviewDist<600)&&
-      updateEarthSurfaceTiles(fullScaleTerrain&&!grounded?vel.length():0,loaderHidden?2.5:8);
+      updateEarthSurfaceTiles(!grounded?vel.length():0,loaderHidden?2.5:8);
     if(terrainChanged&&grounded&&groundPlanet===earth&&!earthInWater&&!earth.craters?.length){
       const contact=earthLoadedSurfaceRadius(earthTileN);
       if(contact!==null){

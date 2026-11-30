@@ -31,7 +31,7 @@
       this.color.setRGB(0.012, 0.018, 0.03)
         .lerp(this.base.multiplyScalar(0.74 + state.daylight * 0.2), state.daylight);
       this.fog.color.copy(this.color);
-      this.fog.density = density * haze * (state.earth ? 0.65 : 1);
+      this.fog.density = density * haze * (state.earth ? 0.30 : 1);
       this.scene.fog = this.fog;
     }
   }

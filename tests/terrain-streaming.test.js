@@ -14,8 +14,8 @@ function fixture(code,worldFactor=1){
     earthHydrographyLoading:false,earthSurfaceMapsPending:0,earthWaterLevelLocal:()=>null,earthCoastDistance:()=>Infinity,
     sampleEarthInlandWater:()=>({kind:0}),earthFineReliefLocal:()=>0,sampleEarthElevationRaster:()=>fullScaleTerrain?8849:0,
     *createEarthSurfaceTile(...args){yield;return context.buildEarthSurfaceTile(...args);},
-    buildEarthSurfaceTile(ix,iy,lonCells,latCells,lod){
-      const key=ix+':'+iy+':'+lod,tile={key,group:new T.Group(),lastUsed:0};builds++;tiles.tiles.set(key,tile);return tile;
+    buildEarthSurfaceTile(ix,iy,lonCells,latCells,lod,key=ix+':'+iy+':'+lod){
+      const tile={key,group:new T.Group(),lastUsed:0};builds++;tiles.tiles.set(key,tile);return tile;
     }};
   vm.createContext(context);vm.runInContext(code.slice(code.indexOf('  function updateEarthCutaway('),code.indexOf('\n  function horizDir()',code.indexOf('  function updateEarthCutaway('))),context);
   return {context,tiles,earth,tick:(...args)=>context.updateEarthSurfaceTiles(...args),builds:()=>builds};
@@ -132,7 +132,7 @@ for(let i=0;i<120;i++){
  if(fullScale.tiles.committedKeys!==beforeDescent)break;
 }
 assert.notEqual(fullScale.tiles.committedKeys,beforeDescent);
-assert.equal(fullScale.tiles.committedGrid.radius,fullScale.tiles.activeRadius);
+assert.equal(fullScale.tiles.committedGrid.radius,Math.ceil(fullScale.tiles.activeRadius/4));
 assert.ok(fullScale.tiles.committedSignature.endsWith(':flight'));
 fullScale.context.pos.setLength(fullScale.earth.r+8849);
 for(let i=0;i<120;i++)fullScale.tick();
@@ -269,3 +269,28 @@ if(process.env.TERRAIN_BASELINE){
  }
 }
 console.log('PASS: cached stationary terrain, rotating clipping, transactional boundary crossing, range changes, polar cells and orbit/re-entry.');
+
+// Cross a walking-cell boundary every four frames throughout a low flight.
+// The committed surface must advance with the pilot on both world scales.
+for(const scale of [1,10]){
+ const moving=fixture(source,scale);
+ moving.tiles.activeRadius=10;
+ const clearance=scale===10?8849+160:160;
+ moving.context.pos.setLength(moving.earth.r+clearance);
+ const axis=new T.Vector3(0,1,0);
+ let changes=0,last='';
+ for(let frame=0;frame<180;frame++){
+   moving.context.pos.applyAxisAngle(axis,moving.tiles.tileSize/(4*moving.earth.r));
+   moving.tick(800);
+   const signature=moving.tiles.committedSignature;
+   if(signature&&signature!==last){changes++;last=signature;}
+   if(frame>15){
+     const distance=moving.tiles.committedCenter.distanceTo(moving.context.earthTileN);
+     assert.ok(distance*distance<moving.context.earthSurfaceCutaway.chordSq.value,'Pilot outran the loaded flight surface');
+   }
+ }
+ assert.ok(changes>=6&&moving.tiles.committedKeys.size<100);
+ for(let frame=0;frame<300;frame++)moving.tick(0);
+ assert.equal(moving.tiles.committedGrid.radius,10);
+ assert.ok([...moving.tiles.committedKeys].some(key=>key.endsWith(':0')));
+}

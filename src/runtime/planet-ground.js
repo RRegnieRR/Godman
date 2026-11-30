@@ -26,7 +26,7 @@
       this.T=T;this.unit=unit;this.deform=deform;
       this.direction=new T.Vector3();this.inverse=new T.Quaternion();
       this.preparedGlobes=new WeakMap();
-      this.clock={value:0};this.lastDirection=new T.Vector3();
+      this.clock={value:0};this.lastDirection=new T.Vector3();this.travelDirection=new T.Vector3();
       this.vertices=[new T.Vector3(),new T.Vector3(),new T.Vector3()];
 
     }
@@ -303,8 +303,10 @@
       // Measure lateral travel in the rotating body frame. Radial descent
       // alone does not move the fine mesh out from under the astronaut.
       const dt=time-this.sampleTime;
+      this.travelDirection.set(0,0,0);
       if(this.sampleTime!==null&&dt>0&&dt<1){
-        const speed=this.lastDirection.distanceTo(n)*body.r/dt;
+        this.travelDirection.copy(n).sub(this.lastDirection).divideScalar(dt);
+        const speed=this.travelDirection.length()*body.r;
         this.fastFlight=speed>(this.fastFlight?100:200);
       }
       this.lastDirection.copy(n);this.sampleTime=time;
@@ -315,7 +317,7 @@
       }
       // Build local triangles during approach. An immediate ground spawn
       // needs contact in this frame, but flight never waits for a full build.
-      const deadline=!this.mesh&&altitudeAboveSurface<120?Infinity:performance.now()+2;
+      const deadline=!this.mesh&&!this.fastFlight&&altitudeAboveSurface<120?Infinity:performance.now()+2;
       const withinPatch=altitudeAboveSurface<=Math.min(body.r*.4,18000*this.unit)+500;
       if(!this.originalGlobe&&!body._baseTerrainPositions){
         const prepared=this.preparedGlobes.get(body);
@@ -343,15 +345,21 @@
       if(!this.material)this.createMaterial();
       const extent=Math.min(body.r*.72,Math.max(3600,range*9000*this.unit));
       const altitude=Math.max(0,distance-radius);
-      const cruising=this.fastFlight&&altitude>35;
+      const cruising=this.fastFlight&&(altitude>35||this.travelDirection.length()*body.r>430);
       const half=cruising?22+range:40+range*2;
       const tolerance=Math.max(cruising?extent*.12:6,Math.min(extent*.13,altitude*.12));
       const version=body.terrainRevision||0;
       const current=this.mesh?.userData;
       const valid=state=>state&&state.name===body.name&&state.version===version&&state.extent===extent&&state.image===body.tex?.image&&state.globe===body.mesh.geometry&&state.half===half;
-      if(valid(current)&&current.normal.distanceTo(n)*body.r<tolerance&&!this.pending)return;
+      // Center the next flight mesh a short distance along the ground track.
+      // Bound the lead so an abrupt turn still has a complete surface below it.
+      const focus=this.travelDirection;
+      if(cruising)focus.multiplyScalar(.20).clampLength(0,extent*.16/body.r);
+      else focus.set(0,0,0);
+      focus.add(n).normalize();
+      if(valid(current)&&current.normal.distanceTo(focus)*body.r<tolerance&&!this.pending)return;
       if(!valid(this.pending)||this.pending.normal.distanceTo(n)*body.r>extent*.45){
-        const normal=n.clone();
+        const normal=focus.clone();
         const gridNormal=current&&current.name===body.name&&current.gridNormal.distanceTo(n)*body.r<extent*.22
           ?current.gridNormal:normal;
         this.pending={name:body.name,extent,version,normal,half,globe:body.mesh.geometry,image:body.tex?.image,job:this.build(body,normal,extent,half,gridNormal)};
