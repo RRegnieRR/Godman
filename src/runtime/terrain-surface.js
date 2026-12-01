@@ -273,7 +273,7 @@
         if(force)this.refreshSkirt(tile);
         return;
       }
-      const names=['position','normal','color','earthGround','earthDirection','earthCoast','earthMeltStrength','earthMeltBirth'];
+      const names=['position','normal','color','earthGround','earthDirection','earthCoast','earthMeltStrength','earthMeltBirth','earthGlobeDelta'];
       const base=tile.surfaceBase||(tile.surfaceBase={});
       for(const name of names){
         const attr=geo.attributes[name];
@@ -337,6 +337,7 @@
           skirt.earthDirection.setXYZ(k,direction.getX(i),direction.getY(i),direction.getZ(i));
           const coast=surface.earthCoast;
           skirt.earthCoast.setXYZW(k,coast.getX(i),coast.getY(i),coast.getZ(i),coast.getW(i));
+          skirt.earthGlobeDelta.setX(k,surface.earthGlobeDelta.getX(i));
           skirt.earthMeltStrength.setX(k,surface.earthMeltStrength.getX(i));
           skirt.earthMeltBirth.setX(k,surface.earthMeltBirth.getX(i));
         }

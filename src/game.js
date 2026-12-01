@@ -1754,6 +1754,7 @@
   };
   const earthSurfaceCutaway={center:{value:new THREE.Vector3(0,1,0)},chordSq:{value:-1},detail:{value:1}};
   const earthCameraCutaway={value:-1};
+  const earthTileMorph={value:0};
   const earthRegionalAnchor={value:new THREE.Vector3()};
   const earthFallbackEye={value:new THREE.Vector3()};
   const earthFallbackBlend={value:0};
@@ -2040,6 +2041,11 @@
     const coverage=1-THREE.MathUtils.smoothstep(cameraDistance,60,360);
     const cutaway=earthSurfaceCutaway.chordSq.value;
     earthCameraCutaway.value=coverage>0&&cutaway>=0?cutaway*coverage*coverage:-1;
+    // As the visible cap contracts, converge on the same coarse height
+    // field before exposing it. Keep full contact geometry at ground level.
+    const fullCap=earthSurfaceTiles.terrainChordSq;
+    const remaining=fullCap>0?Math.sqrt(Math.max(0,earthCameraCutaway.value)/fullCap):0;
+    earthTileMorph.value=1-THREE.MathUtils.smoothstep(remaining,.12,1);
     earthDetailRoot.visible=earthCameraCutaway.value>=0&&!useOrbit;
   }
   function buildPermanentMountainPatches(){
@@ -4494,6 +4500,7 @@
   earthTileMat.extensions={derivatives:true};
   setEarthTerrainCoverage(earthTileMat,'detail');
   earthTileMat.onBeforeCompile=shader=>{
+    shader.uniforms.earthTileMorph=earthTileMorph;
     shader.uniforms.earthTileCenter=earthSurfaceCutaway.center;
     shader.uniforms.earthTileRadius={value:earth.r};
     shader.uniforms.earthTileChordSq=earthCameraCutaway;
@@ -4508,10 +4515,17 @@
         varying vec3 vEarthDirection;
         varying vec4 vEarthGround,vEarthCoast;
         varying float vEarthMeltStrength,vEarthMeltBirth;
+        uniform float earthTileMorph,earthTileRadius,earthTileChordSq;
+        uniform vec3 earthTileCenter;
+        attribute float earthGlobeDelta;
         attribute float earthMeltStrength,earthMeltBirth;
         attribute vec3 earthDirection;
         attribute vec4 earthGround,earthCoast;`)
       .replace('#include <begin_vertex>',`#include <begin_vertex>
+        vec3 offset=earthDirection-earthTileCenter;
+        float rim=smoothstep(.4,1.,dot(offset,offset)/max(earthTileChordSq,1e-15));
+        float morph=mix(earthTileMorph,1.,rim);
+        transformed+=normalize(position+vec3(0.,earthTileRadius,0.))*earthGlobeDelta*morph;
         vEarthDirection=earthDirection;
         vEarthGround=earthGround;
         vEarthCoast=earthCoast;
@@ -4670,6 +4684,7 @@
     const anchorBase=sampleEarthElevationRaster(center),anchor=earth.r+anchorBase+earthFineReliefLocal(center,anchorBase);
     const q=new THREE.Quaternion().setFromUnitVectors(V3(0,1,0),center),qi=q.clone().invert(),S=earthSurfaceTiles.lodSegments[lod],N=S+1;
     const positions=new Float32Array(N*N*3),localDirs=new Float64Array(N*N*3),baseRadii=new Float64Array(N*N),normals=new Float32Array(N*N*3),meltStrengths=new Float32Array(N*N),meltBirths=new Float32Array(N*N),waterDepths=new Float32Array(N*N),uvs=new Float32Array(N*N*2),colors=new Float32Array(N*N*3),indices=new (N*N>65535?Uint32Array:Uint16Array)(S*S*6),waterIndices=[];
+    const globeDeltas=new Float32Array(N*N);
     const waterLevels=new Float32Array(N*N),inlandWater=new Float32Array(N*N);
     const groundCoords=new Float32Array(N*N*4);
     const coastalBiomes=new Float32Array(N*N*4);
@@ -4700,6 +4715,7 @@
         const reef=inlandShore?0:earthReefAt(dir,coast);
         const baseRadius=earth.r+base+earthFineReliefLocal(dir,base,coast,reef,inland);
         const rr=baseRadius+earthCraterDispLocal(dir);
+        globeDeltas[k]=sampleEarthElevationLocal(dir)-(baseRadius-earth.r);
         const waterLevel=surfaceLevel??(inlandShore?earthInlandLevel(inland,coast):EARTH_SEA_LEVEL);
         // Keep dry bank vertices outside the water contour, including where
         // the underlying coarse elevation raster falls below a lake level.
@@ -4762,6 +4778,7 @@
       yield;
     }
     const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(positions,3));geo.setAttribute('uv',new THREE.BufferAttribute(uvs,2));geo.setAttribute('color',new THREE.BufferAttribute(colors,3));geo.setAttribute('earthGround',new THREE.BufferAttribute(groundCoords,4));geo.setAttribute('earthMeltStrength',new THREE.BufferAttribute(meltStrengths,1));geo.setAttribute('earthMeltBirth',new THREE.BufferAttribute(meltBirths,1));geo.setIndex(new THREE.BufferAttribute(indices,1));geo.setAttribute('normal',new THREE.BufferAttribute(normals,3));geo.computeBoundingSphere();
+    geo.setAttribute('earthGlobeDelta',new THREE.BufferAttribute(globeDeltas,1));
     geo.setAttribute('earthDirection',new THREE.BufferAttribute(new Float32Array(localDirs),3));
     geo.setAttribute('earthCoast',new THREE.BufferAttribute(coastalBiomes,4));
     const group=new THREE.Group();group.position.copy(center).multiplyScalar(anchor);group.quaternion.copy(q);group.name='Earth surface '+key;
@@ -4782,7 +4799,7 @@
       skirtIndices[i]=a;skirtIndices[i+1]=c;skirtIndices[i+2]=b;
       skirtIndices[i+3]=c;skirtIndices[i+4]=d;skirtIndices[i+5]=b;
     }
-    for(const name of ['position','normal','color','earthGround','earthDirection','earthCoast','earthMeltStrength','earthMeltBirth']){
+    for(const name of ['position','normal','color','earthGround','earthDirection','earthCoast','earthMeltStrength','earthMeltBirth','earthGlobeDelta']){
       const size=geo.attributes[name].itemSize;
       skirtGeo.setAttribute(name,new THREE.BufferAttribute(new Float32Array(skirtVertices*size),size));
     }
@@ -6243,8 +6260,13 @@
     // Stream from the final post-physics position. Updating before movement
     // left the terrain one frame behind exactly when landing at high speed.
     const terrainStart=profileEnabled?performance.now():0;
+    // Only motion across the surface requires larger, coarser flight tiles.
+    const surfaceNormal=tmpV.copy(pos).sub(earth.center).normalize();
+    const surfaceVelocity=tmpV2.copy(vel);
+    if(airCarry!==earth)surfaceVelocity.sub(earth.velNow);
+    const groundTrackSpeed=surfaceVelocity.cross(surfaceNormal).length();
     const terrainChanged=(!overview||overviewDist<600)&&
-      updateEarthSurfaceTiles(!grounded?vel.length():0,loaderHidden?2.5:8);
+      updateEarthSurfaceTiles(!grounded?groundTrackSpeed:0,loaderHidden?2.5:8);
     if(terrainChanged&&grounded&&groundPlanet===earth&&!earthInWater&&!earth.craters?.length){
       const contact=earthLoadedSurfaceRadius(earthTileN);
       if(contact!==null){

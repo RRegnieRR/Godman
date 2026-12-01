@@ -2,11 +2,13 @@
 <style>body{margin:0;background:#05070d;color:#edf2f7;font:14px system-ui}canvas{display:block}aside{position:absolute;z-index:1;left:20px;top:20px;width:245px;padding:18px;background:#101820e8;border:1px solid #ffffff25;border-radius:10px}h1{font-size:19px;margin:0 0 8px}p{color:#b9c5d2;line-height:1.5}label{display:block;margin:12px 0 5px}select,input{box-sizing:border-box;width:100%}select,button{background:#293844;color:#fff;border:1px solid #ffffff35;border-radius:5px;padding:8px}button{cursor:pointer}.times{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}a{color:#9cd7ff}output{display:block;font-size:12px;color:#cad5e0;margin-top:12px}input[type=checkbox]{width:auto}#status{position:absolute;bottom:16px;left:20px;color:#d0dae5;text-shadow:0 1px 3px #000}aside.hidden>:not(#toggle){display:none}aside.hidden{width:auto;padding:8px}#toggle{float:right;margin-left:8px}@media(max-width:600px){aside{left:8px;top:8px;width:205px;padding:12px}aside p{display:none}h1{font-size:16px}}</style></head><body>
 <aside><button id="toggle">Hide</button><h1>Planetary skies</h1><p>The same sky and cloud renderer used in the game. Drag to look around.</p>
 <label for="body">World</label><select id="body"><option>Earth</option><option>Mars</option><option>Venus</option><option>Titan</option><option>Moon</option><option>Mercury</option><option>Neptune</option></select>
+<div id="weatherRoute"><label for="route">Weather transect <span id="routeDistance">570 km</span></label><input id="route" type="range" min="0" max="1200" step="1" value="570">
+<div class="times"><button data-km="1000">Clear</button><button data-km="570">Scattered</button><button data-km="270">Overcast</button></div></div>
 <label for="elevation">Sun elevation <span id="angle">45°</span></label><input id="elevation" type="range" min="-90" max="90" step="1" value="45">
 <div class="times"><button data-sun="45">Day</button><button data-sun="0">Sunset</button><button data-sun="-10">Twilight</button><button data-sun="-40">Night</button></div>
 <label for="altitude">Altitude <span id="height">0 km</span></label><input id="altitude" type="range" min="0" max="200" step="0.05" value="0">
 <label><input type="checkbox" id="clouds" checked> Clouds</label><output id="description"></output><p><a href="index.html?build=20261109.34.4">Open game</a></p></aside><div id="status">Loading sky…</div>
-<script src="vendor/three.r128.min.js"></script><script src="src/runtime/physical-lighting.js?v=20261111.58"></script><script src="src/runtime/planetary-sky.js?v=20261111.59"></script>
+<script src="vendor/three.r128.min.js"></script><script src="src/runtime/physical-lighting.js?v=20261103.3"></script><script src="src/runtime/planetary-sky.js?v=20261130.6"></script>
 <script>
 (function(){
  const T=THREE,scene=new T.Scene();scene.background=new T.Color(0x01040b);
@@ -26,7 +28,17 @@
  const world=document.getElementById('body'),elevation=document.getElementById('elevation'),altitude=document.getElementById('altitude');
  const explanations={Earth:'Blue molecular scattering, white water clouds, and warm sunsets.',Mars:'Dusty amber daylight, a blue sunset aureole, and thin ice clouds.',Venus:'Dense yellow haze beneath an overcast cloud deck.',Titan:'Orange aerosol haze and methane cloud cover.',Moon:'No substantial atmosphere: black sky even in sunlight.',Mercury:'Airless sky: no blue scattering or clouds.',Neptune:'Blue atmospheric haze and bright cloud tops.'};
  function select(){const p=worlds[world.value];body={name:world.value,r:p[0],atmosphere:p[1],center:new T.Vector3(0,-p[0],0),mesh:new T.Object3D()};ground.material.color.setHex(world.value==='Mars'?0xa76845:world.value==='Moon'||world.value==='Mercury'?0x777777:0x8e9e7c);globe.material.map=world.value==='Earth'?earthTexture:null;globe.material.color.setHex(world.value==='Earth'?0xffffff:world.value==='Mars'?0xa76845:0x999999);globe.material.needsUpdate=true;document.getElementById('description').textContent=explanations[world.value];}
- world.onchange=select;select();
+ const route=document.getElementById('route');
+ function setLocation(){
+   const earth=body.name==='Earth';
+   document.getElementById('weatherRoute').hidden=!earth;
+   body.mesh.rotation.z=earth?Number(route.value)/6371:0;
+   globe.quaternion.copy(body.mesh.quaternion);
+   document.getElementById('routeDistance').textContent=route.value+' km';
+ }
+ route.oninput=setLocation;
+ document.querySelectorAll('[data-km]').forEach(button=>button.onclick=()=>{route.value=button.dataset.km;setLocation();});
+ world.onchange=()=>{select();setLocation();};select();setLocation();
  document.querySelectorAll('[data-sun]').forEach(b=>b.onclick=()=>{elevation.value=b.dataset.sun;});document.getElementById('toggle').onclick=e=>{const hidden=e.target.parentElement.classList.toggle('hidden');e.target.textContent=hidden?'Show':'Hide';};
  let drag=false,x,y;renderer.domElement.onpointerdown=e=>{drag=true;x=e.clientX;y=e.clientY;renderer.domElement.setPointerCapture(e.pointerId);};renderer.domElement.onpointerup=()=>drag=false;renderer.domElement.onpointermove=e=>{if(drag){yaw-=(e.clientX-x)*.005;pitch=T.MathUtils.clamp(pitch+(e.clientY-y)*.004,-1.4,1.4);x=e.clientX;y=e.clientY;}};
  addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});

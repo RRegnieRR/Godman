@@ -4,7 +4,7 @@ const T=global.THREE=require('../vendor/three.r128.min.js');require('../src/runt
 const source=fs.readFileSync(require.resolve('../src/game.js'),'utf8');
 const earth={r:637100,mesh:new T.Group()},crater={strength:0,center:new T.Vector3(-1,0,0)};
 const context={shoulderFlashlight:{light:{castShadow:false}},THREE:T,window:global,earth,earthDetailRoot:earth.mesh,EARTH_SEA_LEVEL:.42,earthSurfaceTiles:{tiles:new Map(),lodSegments:[128,64,32,16],frame:0},
- fullScaleTerrain:false,worldFactor:1,V3:(x,y,z)=>new T.Vector3(x,y,z),sampleEarthElevationRaster:()=>100,
+ fullScaleTerrain:false,worldFactor:1,V3:(x,y,z)=>new T.Vector3(x,y,z),sampleEarthElevationRaster:()=>100,sampleEarthElevationLocal:()=>90,
  earthCoastDistance:()=>Infinity,earthReefAt:()=>0,worldMeters:meters=>meters/10,
  earthInlandLevel:inland=>inland.level,
  sampleEarthInlandWater:()=>({kind:0}),earthWaterLevelLocal:(n,coast,inland)=>inland.kind?(inland.bank<=0?inland.level/10:null):(coast<0?.42:null),
@@ -293,7 +293,7 @@ for(const section of sections){
 assert.deepEqual(rebuilt.sort(),original,'Globe sections changed the rendered triangles');
 const orbitGlobe=new T.SphereGeometry(100,8,4),globeMesh=new T.Mesh(globe);
 const orbitFixture={
- overview:false,pos:new T.Vector3(104,0,0),earthCameraCutaway:{value:-1},
+ earthTileMorph:{value:0},earthSurfaceTiles:{terrainChordSq:.02},overview:false,pos:new T.Vector3(104,0,0),earthCameraCutaway:{value:-1},
  worldSize:size=>size,
  THREE:T,fullScaleTerrain:false,sampleEarthElevationLocal:()=>8,
  earthFallbackEye:{value:new T.Vector3()},earthFallbackBlend:{value:0},
@@ -332,6 +332,10 @@ assert.equal(orbitFixture.earthSurfaceCutaway.chordSq.value,.02,'Overview distur
 orbitFixture.overview=false;
 orbitFixture.updateEarthGlobe(new T.Vector3(637104,0,0));
 assert.ok(orbitFixture.earthDetailRoot.visible,'Walking terrain did not return after orbit');
+assert.equal(orbitFixture.earthTileMorph.value,0);
+orbitFixture.earthSurfaceCutaway.chordSq.value=.0001;
+orbitFixture.updateEarthGlobe(new T.Vector3(637104,0,0));
+assert.equal(orbitFixture.earthTileMorph.value,1,'Terrain must reach globe height before the detail cap disappears');
 const sampleHeight=GodmanTerrainSurface.sampleHeight;
 const raster=new Uint8Array([
   4,12,8,1,0,

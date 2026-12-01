@@ -3,7 +3,7 @@
 (function(g){
   'use strict';
   const PROFILES={
-    Earth:{rayleigh:1,mie:.3,scale:8000,aerosolScale:1200,top:100000,tint:0x72aaff,haze:0,clouds:[{height:2200,thickness:1550,coverage:.45,opacity:.82,scale:2550},{height:9000,thickness:1400,coverage:.28,opacity:.23,scale:390}]},
+    Earth:{rayleigh:1,mie:.3,scale:8000,aerosolScale:1200,top:100000,tint:0x72aaff,haze:0,clouds:[{height:2200,thickness:1550,coverage:.32,opacity:.82,scale:1700},{height:9000,filaments:true,thickness:1400,coverage:.18,opacity:.16,scale:390}]},
     Mars:{rayleigh:.015,mie:.22,scale:11000,aerosolScale:11000,top:90000,tint:0xd8a080,haze:.16,mars:1,clouds:[{height:22000,coverage:.23,opacity:.16,scale:510}]},
     Venus:{rayleigh:3,mie:8,scale:15000,aerosolScale:12000,top:150000,tint:0xd6b779,haze:.65,clouds:[{height:48000,coverage:1,opacity:1,scale:230}]},
     Titan:{rayleigh:1.2,mie:3,scale:20000,aerosolScale:18000,top:160000,tint:0xc58a43,haze:.48,clouds:[{height:18000,coverage:.67,opacity:.68,scale:320}]},
@@ -97,6 +97,30 @@
         v+=a*(detail>0.?mix(.5,noise(p),detail):.5);
         p=p*2.03+vec3(12.1,7.7,19.3);pixel*=2.03;a*=.48;
       }return v;}`;
+  const cloudShape=`
+    uniform float filaments;
+    // Two spatial scales shape broad air masses and their irregular fronts.
+    // Both cloud decks sample the same planet-fixed humidity field.
+    float regionalHumidity(vec3 radial){
+      vec3 front=radial*46.+vec3(3.1,7.7,11.4)+wind*.03;
+      float moisture=.72*noise(front)+.28*noise(front*2.37+vec3(7.,2.,9.));
+      return smoothstep(.29,.72,moisture);
+    }
+    // Sample in the rotating planet frame so cloud outlines stay anchored
+    // during ascent. Broad patches separate banks of smaller billows.
+    vec3 cloudDomain(vec3 radial){
+      vec3 p=radial*frequency+wind;
+      if(filaments>.5){
+        vec3 flow=vec3(.80,.36,-.48);
+        p=(p-flow*dot(p,flow)*.84)*2.8;
+        p+=vec3(.6,-.4,.7)*sin(dot(p,vec3(.15,.28,.10)));
+      }
+      return p;
+    }
+    float cloudField(vec3 p){
+      float weather=noise(p*.21+vec3(13.,4.,7.));
+      return fbm(p)+.18*(weather-.5);
+    }`;
   const cloudVertex=`#include <common>
     #include <logdepthbuf_pars_vertex>
     varying vec3 vNormalW,vCloud;
@@ -110,10 +134,15 @@
     uniform vec3 sunDirection,sunLocal,sunColor,tint,wind;
     uniform float coverage,opacity,frequency,irradiance,eclipse,horizonDip,clearance;
     ${noise}
+    ${cloudShape}
     void main(){
       #include <logdepthbuf_fragment>
-      vec3 p=vCloud*frequency+wind;
-      float n=fbm(p),threshold=mix(.74,.20,coverage);
+      vec3 p=cloudDomain(normalize(vCloud));
+      float n=cloudField(p),threshold=mix(.74,.20,coverage);
+      #ifdef REGIONAL_WEATHER
+      float humidity=regionalHumidity(normalize(vCloud));
+      threshold+=mix(.24,-.23,humidity);
+      #endif
       float d=smoothstep(threshold,threshold+.20,n)*clearance;
       float alpha=(1.-exp(-d*4.))*opacity;
       if(alpha<.005)discard;
@@ -145,6 +174,7 @@
     uniform mat4 cloudProjection;
     uniform float cloudBase,cloudTop,planetRadius,coverage,opacity,frequency,irradiance,eclipse,horizonDip;
     ${noise}
+    ${cloudShape}
 
     // Distances are in planet radii to keep the curved ray calculation
     // well conditioned at ground level and during the climb to orbit.
@@ -154,6 +184,28 @@
       if(h<0.)return vec2(-1.);
       float root=sqrt(h);
       return vec2(-b-root,-b+root);
+    }
+
+    float volumeDensity(vec3 point,float filterWidth,float humidity){
+      float thickness=cloudTop-cloudBase;
+      float h=(length(point)-cloudBase)/thickness;
+      if(h<=0.||h>=1.)return 0.;
+      vec3 radial=normalize(point);
+      vec3 p=cloudDomain(radial)+radial*(h*1.35);
+      // Regional weather stays coherent from the cloud base to the crown.
+      float weather=noise(cloudDomain(radial)*.15+vec3(12.,7.,4.));
+      float billow=noise(p);
+      float edge=mix(noise(p*2.71+vec3(3.,11.,9.)),.5,smoothstep(.12,.55,filterWidth));
+      float field=.46*weather+.42*billow+.12*edge;
+      float threshold=mix(.68,.32,coverage);
+      // Moist low decks merge into a flatter stratus layer. Drier air
+      // leaves detached cumulus, while the upper deck keeps its ice streaks.
+      threshold+=mix(.29,-.28,humidity);
+      float stratus=(1.-filaments)*smoothstep(.63,.96,humidity);
+      float crown=mix(.36,1.,smoothstep(threshold-.05,threshold+.22,field));
+      crown=mix(crown,.45+.12*billow,stratus);
+      float profile=smoothstep(0.,.17,h)*(1.-smoothstep(crown-.25,crown,h));
+      return profile*smoothstep(threshold-.06,threshold+.12,field);
     }
 
     void main(){
@@ -172,34 +224,39 @@
       float path=end-start;
       if(path<=0.)discard;
 
-      // A smooth density profile across the deck, integrated with three
-      // heights. Sample the horizontal cloud pattern once per ray so sparse
-      // march points cannot show up as parallel bands on the terrain.
-      vec3 middle=cloudObserver+ray*(start+end)*.5;
-      float startHeight=clamp((length(cloudObserver+start*ray)-cloudBase)/thickness,0.,1.);
-      float endHeight=clamp((length(cloudObserver+end*ray)-cloudBase)/thickness,0.,1.);
-      float midHeight=clamp((length(middle)-cloudBase)/thickness,0.,1.);
-      float verticalDensity=(startHeight*(1.-startHeight)+4.*midHeight*(1.-midHeight)+endHeight*(1.-endHeight))*2./3.;
-      vec3 midRadial=normalize(middle);
-      vec3 p=midRadial*frequency+wind;
-      float footprint=max(length(dFdx(p)),length(dFdy(p)));
-      float field=fbm(p);
-      float threshold=mix(.72,.27,coverage);
-      float density=smoothstep(threshold,threshold+.16,field);
-      // Thin out the part directly overhead when the observer is close
-      // to the deck. Keep distant cloud banks and their actual depth.
-      density*=smoothstep(.15,2.,(start+.35*path)/thickness);
-      density*=1.-smoothstep(.20,1.10,footprint);
-      // At grazing angles the column approximation spans too much weather
-      // to look like individual clouds. Fade into the existing sky haze.
-      density*=smoothstep(.10,.30,abs(dot(ray,midRadial)));
-      float optical=density*verticalDensity*min(path/thickness,2.6);
-      float alpha=(1.-exp(-optical*2.65))*opacity;
-      if(alpha<.008)discard;
-
-      // The mesh is only a proxy; keep the cloud behind foreground objects.
-      // This representative depth stays continuous across the cloud layer.
-      float cloudDepth=start+path*mix(.40,.25,density);
+      vec3 midRadial=normalize(cloudObserver+ray*(start+.5*path));
+      vec3 domain=cloudDomain(midRadial);
+      float footprint=max(length(dFdx(domain)),length(dFdy(domain)));
+      // Clip the integration distance on nearly tangent rays. Taking a
+      // handful of samples across the entire limb creates stripes.
+      float marchLength=min(path,thickness*10.);
+      const int steps=12;
+      float stepLength=marchLength/float(steps);
+      float filterWidth=max(footprint,stepLength*frequency);
+      float transmission=1.,weightedDepth=0.,weightedLight=0.;
+      float humidity=regionalHumidity(normalize(cloudObserver+ray*(start+.5*marchLength)));
+      float extinction=3.8*opacity/thickness;
+      for(int i=0;i<steps;i++){
+        float t=start+(float(i)+.5)*stepLength;
+        vec3 point=cloudObserver+ray*t;
+        float density=volumeDensity(point,filterWidth,humidity);
+        if(density>.001){
+          float weight=transmission*(1.-exp(-density*extinction*stepLength));
+          // Two samples towards the sun catch both nearby billows and
+          // the overlying deck. Inside a cloud the same integral starts
+          // at the eye, with no special crossing fade.
+          float shadeNear=volumeDensity(point+sunLocal*(thickness*.18),filterWidth,humidity);
+          float shadeFar=volumeDensity(point+sunLocal*(thickness*.62),filterWidth,humidity);
+          float direct=exp(-opacity*(1.4*shadeNear+2.2*shadeFar));
+          weightedLight+=weight*direct;
+          weightedDepth+=weight*t;
+          transmission-=weight;
+          if(transmission<.015)break;
+        }
+      }
+      float alpha=1.-transmission;
+      if(alpha<.006)discard;
+      float cloudDepth=weightedDepth/alpha;
       float viewDepth=cloudDepth*planetRadius*-(mat3(viewMatrix)*rayWorld).z;
       #if defined( USE_LOGDEPTHBUF ) && defined( USE_LOGDEPTHBUF_EXT )
         gl_FragDepthEXT=log2(1.+max(0.,viewDepth))*logDepthBufFC*.5;
@@ -210,13 +267,15 @@
 
       vec3 radial=normalize(cloudObserver+cloudDepth*ray);
       float elevation=dot(radial,sunLocal);
-      float day=smoothstep(-horizonDip-.025,.08,elevation);
-      float warm=exp(-pow((elevation+.015)*5.,2.));
-      vec3 light=mix(sunColor,vec3(1.,.39,.12),warm*.72);
-      float topFacing=smoothstep(-.5,.5,-dot(ray,radial));
-      float lit=mix(.53,.98,topFacing)*mix(.85,1.,density);
-      vec3 shade=mix(vec3(.32,.41,.54),vec3(1.),lit);
-      vec3 color=tint*(shade*light*day*pow(irradiance,.25)*eclipse+vec3(.0025,.0035,.006)*(1.-day));
+      float daylight=smoothstep(-horizonDip-.10,.18,elevation);
+      float sunlight=smoothstep(-horizonDip-.009,.045,elevation);
+      float warm=1.-smoothstep(.015,.36,elevation);
+      vec3 beam=sunColor*mix(vec3(1.),vec3(1.,.48,.23),warm);
+      float direct=weightedLight/alpha;
+      float silver=pow(max(0.,dot(ray,sunLocal)),16.)*(1.-alpha);
+      vec3 skylight=mix(vec3(.0025,.0035,.006),vec3(.24,.30,.39),daylight);
+      vec3 color=tint*(skylight*mix(.64,1.,direct)
+        +beam*sunlight*direct*(.77+.35*silver))*pow(irradiance,.25)*eclipse;
       gl_FragColor=vec4(color,alpha);
       #include <tonemapping_fragment>
       #include <encodings_fragment>
@@ -258,7 +317,7 @@
         const uniforms={
           sunDirection:{value:new T.Vector3()},sunLocal:{value:new T.Vector3()},
           sunColor:{value:new T.Color()},tint:{value:new T.Color(p.haze>.3?p.tint:0xffffff)},
-          wind:{value:new T.Vector3()},clearance:{value:1},coverage:{value:deck.coverage},opacity:{value:deck.opacity},
+          wind:{value:new T.Vector3()},clearance:{value:1},filaments:{value:deck.filaments?1:0},coverage:{value:deck.coverage},opacity:{value:deck.opacity},
           frequency:{value:deck.scale},horizonDip:{value:Math.sqrt(2*deck.height/(body.r*this.metersPerUnit))},
           irradiance:{value:1},eclipse:{value:1}
         };
@@ -277,6 +336,7 @@
           proxyRadius=(radius+half)/(Math.cos(segmentAngle)**2);
         }
         const material=new T.ShaderMaterial({
+          defines:body.name==='Earth'?{REGIONAL_WEATHER:1}:{},
           uniforms,vertexShader:volume?cloudVolumeVertex:cloudVertex,
           fragmentShader:volume?cloudVolumeFragment:cloudFragment,
           extensions:{derivatives:true,fragDepth:volume},
@@ -316,7 +376,7 @@
         }
         l.position.copy(body.center).sub(observer);
         if(body.mesh)l.quaternion.copy(body.mesh.quaternion);
-        l.rotateY(time*(l.userData.deck.height>5000?.00001:.000003));
+        l.rotateY(time*(body.name==='Earth'?.000003:deck.height>5000?.00001:.000003));
         const u=l.material.uniforms;
         this.inverse.copy(l.quaternion).invert();
         u.sunDirection.value.copy(this.sun);u.sunLocal.value.copy(this.sun).applyQuaternion(this.inverse);
