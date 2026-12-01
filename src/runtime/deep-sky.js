@@ -758,10 +758,11 @@
       const homeRatio=this.homeGalaxyBody?this.cameraWorld.distanceTo(this.homeGalaxyBody.center)/this.homeGalaxyBody.r:0;
       const homeSkyTarget=this.homeGalaxyBody?1-Math.max(0,Math.min(1,(homeRatio-.82)/.22)):1;
       for (const entry of this.nebulae) {
+        entry.mesh.visible=visibility>.025;
+        if(!entry.mesh.visible)continue;
         entry.material.uniforms.time.value=time;
         entry.material.uniforms.visibility.value=visibility;
         entry.material.uniforms.cameraLocal.value.copy(this.cameraWorld).sub(entry.body.center).divideScalar(entry.body.r);
-        entry.mesh.visible=visibility>.025;
       }
       for (const entry of this.clusters) {
         entry.material.opacity=visibility*.9;

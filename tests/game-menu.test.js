@@ -42,3 +42,16 @@ assert.ok(context.overviewZoomTarget>400);
 context.animate();
 assert.equal(context.elapsed,.016);
 console.log('PASS: menu scroll stays out of gameplay, the paused frame is stable, and game time resumes normally.');
+context.profileEnabled=true;
+context.performance={now:()=>{throw Error("Zero-duration frame entered the simulation");}};
+context.clock.getDelta=()=>0;
+context.elapsed=0;
+context.animate();
+assert.equal(context.elapsed,0);
+const input=vm.createContext({keys:{KeyW:true,Space:true},charging:true,charge:.8,navTakeoff:true,laserFiring:true,
+ document:{hidden:false,getElementById:()=>({style:{}}),addEventListener:(name,fn)=>{listeners[name]=fn;}},
+ addEventListener:(name,fn)=>{listeners[name]=fn;}});
+vm.runInContext(game.slice(game.indexOf('  function clearGameplayInput()'),game.indexOf('  function setUniverseAnnotationsHidden')),input);
+listeners.blur();
+assert.deepEqual(Object.values(input.keys),[false,false]);
+assert.ok(!input.charging&&!input.navTakeoff&&!input.laserFiring);

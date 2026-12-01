@@ -45,3 +45,9 @@ assert.ok(pilot.step(1/60,new T.Vector3()).y>0,'Departure did not climb');
 pilot.reset();
 assert.equal(pilot.acceleration.lengthSq(),0);
 console.log('PASS: moving destinations, two scales, fast cruise, braking, gentle landing, and safe standoff.');
+// A ninety-degree retarget can leave thrust almost perpendicular to the
+// remaining velocity correction. The correction must still reduce the error.
+pilot.relative.set(0,0,0);pilot.desired.set(1,0,0);
+pilot.command.set(1,100,0);pilot.acceleration.copy(pilot.command);
+const turning=pilot.step(.05,new T.Vector3());
+assert.ok(turning.distanceTo(pilot.desired)<pilot.relative.distanceTo(pilot.desired));

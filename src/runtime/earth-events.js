@@ -12,6 +12,7 @@
     {id:'full-moon',title:'Full Moon',group:'Moon phases',detail:'The Moon’s near side is almost fully lit, clear of Earth’s shadow.',sunElevation:-15,range:384400e3,lunarOffset:3.4},
     {id:'supermoon',title:'Supermoon',group:'Moon phases',detail:'A full Moon near its closest point to Earth appears larger.',sunElevation:-15,range:356400e3,lunarOffset:3.4},
     {id:'crescent',title:'Evening crescent',group:'Moon phases',detail:'A thin crescent hangs above the horizon after sunset.',sunElevation:-7,range:384400e3,crescentOffset:24},
+    {id:'tornado',title:'Supercell tornado',group:'Weather',detail:'Watch a rotating storm lower a funnel, cross the terrain, and dissipate.',sunElevation:32},
     {id:'sunset',title:'Sunset',group:'Sun and sky',detail:'Low sunlight warms the sky and casts long shadows.',sunElevation:1}
   ];
   const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));

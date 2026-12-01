@@ -58,29 +58,40 @@
     return radius>0?4*Math.sin(radius*.5)**2:-1;
   }
   function ruggednessField(data,width,height,columns,rows,maxElevation){
-    const minRows=new Uint8Array(height*columns),maxRows=new Uint8Array(height*columns);
-    const taps=new Int32Array(columns*9);
-    for(let x=0;x<columns;x++){
-      const source=Math.floor(x/columns*width);
-      for(let i=0;i<9;i++)taps[x*9+i]=((source+i-4)%width+width)%width;
-    }
-    for(let y=0;y<height;y++)for(let x=0;x<columns;x++){
-      let low=255,high=0;
-      for(let i=0;i<9;i++){
-        const value=data[y*width+taps[x*9+i]];
-        low=Math.min(low,value);high=Math.max(high,value);
-      }
-      minRows[y*columns+x]=low;maxRows[y*columns+x]=high;
-    }
+    // Only nine source rows can contribute to a destination row. Recycle
+    // their extrema as the sampling window advances from north to south.
+    const minRows=new Uint8Array(9*columns),maxRows=new Uint8Array(9*columns);
+    const padded=new Uint8Array(width+8),starts=new Int32Array(columns);
+    for(let x=0;x<columns;x++)starts[x]=Math.floor(x/columns*width);
     const field=new Float32Array(columns*rows);
+    let nextRow=0;
     for(let y=0;y<rows;y++){
-      const source=Math.floor(y/(rows-1)*(height-1));
+      const source=rows===1?0:Math.floor(y/(rows-1)*(height-1));
       const first=Math.max(0,source-4),last=Math.min(height-1,source+4);
+      for(nextRow=Math.max(nextRow,first);nextRow<=last;nextRow++){
+        const offset=nextRow*width,slot=(nextRow%9)*columns;
+        padded.set(data.subarray(offset,offset+width),4);
+        for(let i=0;i<4;i++){
+          padded[i]=data[offset+((i-4)%width+width)%width];
+          padded[width+4+i]=data[offset+i%width];
+        }
+        for(let x=0;x<columns;x++){
+          const start=starts[x];
+          let low=padded[start],high=low;
+          for(let i=start+1;i<start+9;i++){
+            const value=padded[i];
+            low=Math.min(low,value);high=Math.max(high,value);
+          }
+          minRows[slot+x]=low;maxRows[slot+x]=high;
+        }
+      }
+      const slots=[];
+      for(let row=first;row<=last;row++)slots.push((row%9)*columns);
       for(let x=0;x<columns;x++){
         let low=255,high=0;
-        for(let j=first;j<=last;j++){
-          low=Math.min(low,minRows[j*columns+x]);
-          high=Math.max(high,maxRows[j*columns+x]);
+        for(let i=0;i<slots.length;i++){
+          const index=slots[i]+x;
+          low=Math.min(low,minRows[index]);high=Math.max(high,maxRows[index]);
         }
         field[y*columns+x]=(high-low)/255*maxElevation;
       }

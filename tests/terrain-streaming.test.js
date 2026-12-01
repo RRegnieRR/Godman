@@ -203,7 +203,7 @@ for(const scale of [1,10])for(const radius of [3,5,7]){
  const start=fixture(source,scale);
  const configured=vm.runInNewContext(source.match(/const walkingTerrainRadius=([^;]+);/)[1],{fullScaleTerrain:scale===10});
  start.tiles.activeRadius=configured(radius);
- assert.equal(start.tiles.activeRadius,2*(scale===10?Math.min(radius,5):radius));
+ assert.equal(start.tiles.activeRadius,scale===10&&radius===7?12:2*radius);
  let ready=false;
  for(let i=0;i<800&&!ready;i++){
    ready=start.tick(0,8,null,true);

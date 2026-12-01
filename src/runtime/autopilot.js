@@ -51,9 +51,12 @@
       const response=-Math.expm1(-dt*9);
       this.acceleration.lerp(this.command,response);
       this.delta.copy(this.desired).sub(this.relative);
-      const limit=Math.min(this.delta.length(),this.acceleration.length()*dt);
-      if(this.acceleration.dot(this.delta)>0){
-        out.copy(this.relative).addScaledVector(this.acceleration,limit/Math.max(1e-12,this.acceleration.length()));
+      // Clamp the step to its closest approach to the desired velocity.
+      // Residual lateral thrust after a turn can otherwise increase the error.
+      const magnitude=this.acceleration.length();
+      const limit=magnitude>0?Math.min(this.acceleration.dot(this.delta)/magnitude,magnitude*dt):0;
+      if(limit>0){
+        out.copy(this.relative).addScaledVector(this.acceleration,limit/magnitude);
       }else out.copy(this.relative);
       return out;
     }

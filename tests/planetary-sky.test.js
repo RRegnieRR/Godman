@@ -41,6 +41,15 @@ star.center.set(1.496e10,0,0);state=update(earth);
 assert.ok(state.daylight>0&&state.daylight<1,'Sunset became an abrupt day/night toggle');
 let previous=0;for(let i=-90;i<=90;i++){const day=GodmanSkyDaylight(Math.sin(i*Math.PI/180));assert.ok(day>=previous);previous=day;}
 const moon={name:'Moon',r:173700,center:new T.Vector3(0,-173700,0)};
+// A detached camera and a rebased player must observe identical sunlight.
+const sameEye=observer.clone().add(camera.position);
+update(earth);
+const cameraLight=sky.material.uniforms.irradiance.value;
+const savedEye=camera.position.clone();
+camera.position.set(0,0,0);
+sky.update(camera,earth,sameEye,star,100);
+assert.equal(sky.material.uniforms.irradiance.value,cameraLight);
+camera.position.copy(savedEye);
 const earthGeometry=sky.geometry;
 star.center.set(0,1.496e10,0);state=update(moon);
 assert.ok(!state.enabled&&!sky.mesh.visible);assert.equal(state.starVisibility,1);assert.equal(sky.layers.length,0);

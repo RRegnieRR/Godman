@@ -98,7 +98,7 @@
         p=p*2.03+vec3(12.1,7.7,19.3);pixel*=2.03;a*=.48;
       }return v;}`;
   const cloudShape=`
-    uniform float filaments;
+    uniform float filaments,cloudVisibility;
     // Two spatial scales shape broad air masses and their irregular fronts.
     // Both cloud decks sample the same planet-fixed humidity field.
     float regionalHumidity(vec3 radial){
@@ -154,7 +154,7 @@
       vec3 shade=mix(vec3(.38,.45,.56),vec3(1.),lit);
       vec3 col=tint*shade*light*day*pow(irradiance,.25)*eclipse;
       col+=tint*vec3(.0025,.0035,.006)*(1.-day);
-      gl_FragColor=vec4(col,alpha);
+      gl_FragColor=vec4(col,alpha*cloudVisibility);
       #include <tonemapping_fragment>
       #include <encodings_fragment>
     }`;
@@ -191,11 +191,13 @@
       float h=(length(point)-cloudBase)/thickness;
       if(h<=0.||h>=1.)return 0.;
       vec3 radial=normalize(point);
-      vec3 p=cloudDomain(radial)+radial*(h*1.35);
+      vec3 domain=cloudDomain(radial);
+      vec3 p=domain+radial*(h*1.35);
       // Regional weather stays coherent from the cloud base to the crown.
-      float weather=noise(cloudDomain(radial)*.15+vec3(12.,7.,4.));
+      float weather=noise(domain*.15+vec3(12.,7.,4.));
       float billow=noise(p);
-      float edge=mix(noise(p*2.71+vec3(3.,11.,9.)),.5,smoothstep(.12,.55,filterWidth));
+      float edge=.5;
+      if(filterWidth<.55)edge=mix(noise(p*2.71+vec3(3.,11.,9.)),.5,smoothstep(.12,.55,filterWidth));
       float field=.46*weather+.42*billow+.12*edge;
       float threshold=mix(.68,.32,coverage);
       // Moist low decks merge into a flatter stratus layer. Drier air
@@ -276,7 +278,7 @@
       vec3 skylight=mix(vec3(.0025,.0035,.006),vec3(.24,.30,.39),daylight);
       vec3 color=tint*(skylight*mix(.64,1.,direct)
         +beam*sunlight*direct*(.77+.35*silver))*pow(irradiance,.25)*eclipse;
-      gl_FragColor=vec4(color,alpha);
+      gl_FragColor=vec4(color,alpha*cloudVisibility);
       #include <tonemapping_fragment>
       #include <encodings_fragment>
     }`;
@@ -296,9 +298,12 @@
       this.geometries=new Map();this.geometry=null;
     }
     setBody(body){
-      const key=body?[body.name,body.r,body.atmosphere,!!body.clouds,!!body.isStar].join('|'):'';
-      if(body===this.body&&key===this.bodyKey)return;
-      this.bodyKey=key;this.body=body;this.profile=profileFor(body);
+      const cached=this.bodyConfig,sky=body?.exoplanet?.sky;
+      if(cached&&body===this.body&&cached.name===body?.name&&cached.radius===body?.r&&
+        cached.atmosphere===body?.atmosphere&&cached.clouds===!!body?.clouds&&
+        cached.star===!!body?.isStar&&cached.sky===sky)return;
+      this.bodyConfig={name:body?.name,radius:body?.r,atmosphere:body?.atmosphere,clouds:!!body?.clouds,star:!!body?.isStar,sky};
+      this.body=body;this.profile=profileFor(body);
       for(const l of this.layers){this.scene.remove(l);l.material.dispose();}this.layers=[];
       const p=this.profile;if(!p)return;
       const T=this.T;
@@ -317,7 +322,7 @@
         const uniforms={
           sunDirection:{value:new T.Vector3()},sunLocal:{value:new T.Vector3()},
           sunColor:{value:new T.Color()},tint:{value:new T.Color(p.haze>.3?p.tint:0xffffff)},
-          wind:{value:new T.Vector3()},clearance:{value:1},filaments:{value:deck.filaments?1:0},coverage:{value:deck.coverage},opacity:{value:deck.opacity},
+          wind:{value:new T.Vector3()},clearance:{value:1},cloudVisibility:{value:1},filaments:{value:deck.filaments?1:0},coverage:{value:deck.coverage},opacity:{value:deck.opacity},
           frequency:{value:deck.scale},horizonDip:{value:Math.sqrt(2*deck.height/(body.r*this.metersPerUnit))},
           irradiance:{value:1},eclipse:{value:1}
         };
@@ -349,12 +354,14 @@
       }
     }
 
-    update(camera,body,observer,star,time,eclipse=1,au=1.496e11/this.metersPerUnit){
+    update(camera,body,observer,star,time,eclipse=1,au=1.496e11/this.metersPerUnit,orbitalClouds=false,hideClouds=false){
       this.setBody(body);
       const p=this.profile,s=this.state,T=this.T;
       this.relative.copy(observer).add(camera.position).sub(body.center);
       s.altitude=this.relative.length()-body.r;this.up.copy(this.relative).normalize();
-      this.sun.copy(star.center).sub(observer).sub(camera.position).normalize();
+      this.sun.copy(star.center).sub(observer).sub(camera.position);
+      const distance=this.sun.length()/au;
+      this.sun.normalize();
       s.sunHeight=this.up.dot(this.sun);s.daylight=daylight(s.sunHeight)*eclipse;
       const depth=p?p.top/this.metersPerUnit:1;
       s.enabled=!!p&&s.altitude<depth*1.5;
@@ -364,11 +371,18 @@
       const nightTransmission=p&&p.haze>.3?Math.exp(-p.haze*18):1;
       s.starVisibility=p?(1-(1-Math.pow(1-s.daylight,3))*immersion)*(1-immersion+nightTransmission*immersion):1;
       this.mesh.visible=s.enabled;
-      const distance=star.center.distanceTo(observer)/au;
       const irradiance=clamp((star.luminosity||1)/(distance*distance),.00005,18);
-      if(g.GodmanBlackbodyRgb)g.GodmanBlackbodyRgb(T,star.temperature||5772,this.sunColor);else this.sunColor.setRGB(1,.96,.9);
+      const temperature=star.temperature||5772;
+      if(this.temperature!==temperature||this.colorModel!==g.GodmanBlackbodyRgb){
+        this.temperature=temperature;this.colorModel=g.GodmanBlackbodyRgb;
+        if(this.colorModel)this.colorModel(T,temperature,this.sunColor);
+        else this.sunColor.setRGB(1,.96,.9);
+      }
+      s.orbitalCloudBlend=orbitalClouds?smooth(65000,240000,s.altitude*this.metersPerUnit):0;
       for(const l of this.layers){
-        l.visible=!!p&&s.altitude<body.r*10;
+        l.visible=!hideClouds&&s.orbitalCloudBlend<1&&s.altitude<body.r*10;
+        if(!l.visible)continue;
+        l.material.uniforms.cloudVisibility.value=1-s.orbitalCloudBlend;
         const {deck,volume}=l.userData;
         if(!volume){
           const side=s.altitude*this.metersPerUnit<deck.height?T.BackSide:T.FrontSide;
@@ -376,6 +390,7 @@
         }
         l.position.copy(body.center).sub(observer);
         if(body.mesh)l.quaternion.copy(body.mesh.quaternion);
+        else l.quaternion.identity();
         l.rotateY(time*(body.name==='Earth'?.000003:deck.height>5000?.00001:.000003));
         const u=l.material.uniforms;
         this.inverse.copy(l.quaternion).invert();

@@ -55,7 +55,7 @@
   const terrainRangeControl=document.getElementById('setTerrainRange');
   const fullScaleTerrain=metersPerUnit===1;
   const earthTileSize=fullScaleTerrain?1440:480;
-  const walkingTerrainRadius=radius=>2*(fullScaleTerrain?Math.min(radius,5):radius);
+  const walkingTerrainRadius=radius=>fullScaleTerrain&&radius>5?10+(radius-5):2*radius;
   let terrainRadiusPreference=fullScaleTerrain?CONFIG.terrain.maxRadius:CONFIG.terrain.defaultRadius;
   try{
     const savedTerrainRadius=parseInt(localStorage.getItem('godman_terrain_radius'),10);
@@ -529,6 +529,12 @@
           side: THREE.DoubleSide, roughness: 1, metalness: 0, alphaTest: 0.015
         })
       );
+      if(o.name==='Earth'){
+        // A single mipmapped cloud map resolves weather systems on the disk.
+        cl.material.side=THREE.FrontSide;
+        cl.material.alphaTest=0;
+        cl.scale.setScalar(1.004/1.012);
+      }
       cl.castShadow = true;
       cl.quaternion.copy(o.qTilt);
       track(cl, o.center);
@@ -2151,8 +2157,9 @@
     for(const body of planets){
       if(body===star||body===standingBody||body.isStar||body.destroyed)continue;
       eclipseBodyVector.copy(body.center).sub(observer);
-      const bodyDistance=eclipseBodyVector.length();
-      if(bodyDistance<=body.r*1.01||bodyDistance>=starDistance)continue;
+      const distanceSq=eclipseBodyVector.lengthSq();
+      if(distanceSq<=(body.r*1.01)**2||distanceSq>=starDistance*starDistance)continue;
+      const bodyDistance=Math.sqrt(distanceSq);
       eclipseBodyVector.divideScalar(bodyDistance);
       const alignment=eclipseBodyVector.dot(eclipseStarVector);
       const bodySin=Math.min(.9999,body.r/bodyDistance);
@@ -3291,10 +3298,10 @@
     up.copy(n); smoothUp.copy(n);
     earthInWater=p===earth&&earthWaterAtWorld(n);
     swimBlend=earthInWater?1:0;landingSlide.set(0,0,0);landingAge=99;landingStrength=0;landingPose.roll=false;
-    if(viewingDirection)fwdRef.copy(viewingDirection).addScaledVector(n,-viewingDirection.dot(n)).normalize();
+    if(viewingDirection)fwdRef.copy(viewingDirection).projectOnPlane(n);
     else if(p===earth&&earthSpawnFacing)fwdRef.copy(earthSpawnFacing).addScaledVector(n,-earthSpawnFacing.dot(n)).normalize();
     else fwdRef.set(0, 0, -1).addScaledVector(n, -n.dot(fwdRef)).normalize();
-    if (fwdRef.lengthSq() < 1e-6) fwdRef.set(1, 0, 0);
+    if (fwdRef.lengthSq() < 1e-6) fwdRef.set(0,Math.abs(n.y)<.9?1:0,Math.abs(n.y)<.9?0:1).projectOnPlane(n);
     fwdRef.normalize();
     lastFacing.copy(fwdRef);
     yaw = 0; pitch = 0.3; charge = 0; charging = false;
@@ -3305,6 +3312,8 @@
 
   // ---------- Input ----------
   const keys = {};
+  const supercell=new window.GodmanSupercell(THREE,scene,softSprite('rgba(213,215,218,.95)','rgba(141,148,156,.46)'),metersPerUnit);
+  const windResponse=new THREE.Vector3();
   let earthEvent=null,earthEventsOpen=false,eventsReturnToGame=false,earthEventAim=false,restoreMoonOrbit=false;
   const earthEventAimPoint=new THREE.Vector3();
   let eventMoonOrbit=null;
@@ -3312,9 +3321,11 @@
   let ownsPointerLock=false,redrawPausedScene=false;
   function clearGameplayInput(){
     for(const code of Object.keys(keys))keys[code]=false;
-    charging=false;charge=0;
+    charging=false;charge=0;navTakeoff=false;laserFiring=false;
     document.getElementById('chargeWrap').style.display='none';
   }
+  addEventListener('blur',clearGameplayInput);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)clearGameplayInput();});
   function setUniverseAnnotationsHidden(hidden) {
     universeAnnotationsHidden = !!hidden;
     for (const line of orbitGuides) line.visible = !universeAnnotationsHidden;
@@ -3378,7 +3389,7 @@
       navTakeoff=autoDepartureTarget();
       charging=true;charge=0;chargeStartedAt=performance.now();
     }
-    if (e.code === 'KeyR') { clearEarthEvent(); spawnOn(homePlanet()); }
+    if (e.code === 'KeyR' && !e.repeat) { clearEarthEvent(); spawnOn(homePlanet()); }
     if (e.code === 'KeyT' && !e.repeat) toggleTarget();
     if (e.code === 'KeyC' && !e.repeat) toggleOverview();
     if (e.code === 'KeyH' && !e.repeat) setUniverseAnnotationsHidden(!universeAnnotationsHidden);
@@ -3716,6 +3727,7 @@
 
   function clearEarthEvent(){
     if(!earthEvent)return;
+    if(earthEvent.id==='tornado')supercell.reset();
     earthEvent=null;
     earthEventAim=false;
     restoreMoonOrbit=restoreMoonOrbit||!!eventMoonOrbit;
@@ -3782,9 +3794,14 @@
       }
       restoreMoonOrbit=false;
     }
+    if(event.id==='tornado'){
+      const inverse=earth.mesh.quaternion.clone().invert();
+      const bearing=facing.clone().projectOnPlane(viewingNormal).normalize();
+      supercell.observe(viewingNormal.clone().applyQuaternion(inverse),bearing.applyQuaternion(inverse),earth.r,elapsed);
+    }
     earthEventAim=true;
     crosshair.style.display='none';
-    camera.fov=event.id==='sunset'?60:8;
+    camera.fov=(event.id==='sunset'||event.id==='tornado')?60:8;
     camera.updateProjectionMatrix();
     earthEventName.textContent=event.title;
     earthEventReadout.textContent='';
@@ -3855,7 +3872,8 @@
   function proceduralMilkyFinderEntries(query){
     const raw=(query||'').trim(),exact=raw.match(/^(?:mw|milky\s*way)?[\s-]*(\d{1,8})$/i),ids=[];
     if(exact){
-      const id=Math.max(1,Math.min(MILKY_SAMPLE_COUNT,Number(exact[1])));ids.push(id);
+      const id=Number(exact[1]);
+      if(id>=1&&id<=MILKY_SAMPLE_COUNT)ids.push(id);
     }else if(!raw||/^(mw|milky|generated|numbered)/i.test(raw)){
       // A small deterministic window stands in for the full GPU catalogue.
       // Finder searches can address any of the 12m ids directly.
@@ -3885,7 +3903,10 @@
     const name=normalizeFinderText(p.name);
     if(name===q)return 0;
     const aliases=[...(p.searchAliases||[]),...(finderNames[p.name]||[])].map(normalizeFinderText);
-    if(p.proceduralStarId)aliases.push(String(p.proceduralStarId),'mw '+p.proceduralStarId);
+    if(p.proceduralStarId){
+      const numbered=q.match(/^(?:mw ?|milky ?way ?)?(\d{1,8})$/);
+      if(numbered&&Number(numbered[1])===p.proceduralStarId)return 1;
+    }
     if(aliases.includes(q))return 1;
     if(name.startsWith(q))return 2;
     if(name.split(' ').some(word=>word.startsWith(q)))return 3;
@@ -3923,8 +3944,7 @@
   }
   function openFinder() {
     finderOpen = true;
-    for (const k in keys) keys[k] = false;
-    charging = false; charge = 0;
+    clearGameplayInput();
     finderEl.style.display = 'flex';
     overlay.style.display = 'none';
     finderSearch.value = '';
@@ -3974,11 +3994,9 @@
   }
   sensitivityInput.addEventListener('input',saveLookSettings);
   invertInput.addEventListener('change',saveLookSettings);
-  document.getElementById('setQuality').addEventListener('change', e => {
-    const q = parseFloat(e.target.value);
+  function applyGraphicsQuality(q){
     adaptiveQuality.setPreference(q);
     redrawPausedScene=true;
-    try{localStorage.setItem('godman_graphics_quality',String(q));}catch(error){}
     characterKey.castShadow = q >= 1.5;
     shoulderFlashlight.setQuality(q);
     const shadowSize=q>=2.2?2048:1024;
@@ -3986,6 +4004,11 @@
       characterKey.shadow.mapSize.set(shadowSize,shadowSize);
       if(characterKey.shadow.map){characterKey.shadow.map.dispose();characterKey.shadow.map=null;}
     }
+  }
+  document.getElementById('setQuality').addEventListener('change',e=>{
+    const q=Number(e.target.value);
+    applyGraphicsQuality(q);
+    try{localStorage.setItem('godman_graphics_quality',String(q));}catch(error){}
   });
   terrainRangeControl.addEventListener('change',e=>{
     terrainRadiusPreference=Math.max(CONFIG.terrain.minRadius,Math.min(CONFIG.terrain.maxRadius,parseInt(e.target.value,10)||CONFIG.terrain.defaultRadius));
@@ -4437,6 +4460,10 @@
     const relief=lowland+ranges+regionalLift+fine*(1.4+mountainMask*3.6)+micro*(.45+mountainMask*1.2);
     const ground=coastElevation(coast,baseElevation,relief,EARTH_SEA_LEVEL,worldFactor);
     return (inland.kind?inlandBankElevation(inland,ground,coast):ground)-baseElevation;
+  }
+  function stormGroundHeight(n){
+    const base=sampleEarthElevationRaster(n);
+    return base+earthFineReliefLocal(n,base)+earthCraterDispLocal(n);
   }
   function earthFineReliefWorld(nWorld){
     if(!earthElevation.ready)return 0;
@@ -5854,8 +5881,7 @@
     if(composer)composer.setSize(innerWidth,innerHeight);
     if(stylePass)stylePass.uniforms.resolution.value.set(innerWidth,innerHeight);
   });
-  adaptiveQuality.setPreference(parseFloat(document.getElementById('setQuality').value));
-  shoulderFlashlight.setQuality(adaptiveQuality.userMax);
+  applyGraphicsQuality(Number(document.getElementById('setQuality').value));
   let terrainFlashlightShadows=false;
   const frameScratch={
     prevUp:new THREE.Vector3(),h:new THREE.Vector3(),right:new THREE.Vector3(),move:new THREE.Vector3(),
@@ -5871,6 +5897,7 @@
     if(earthLoadFailed)return;
     requestAnimationFrame(animate);
     const frameDt=clock.getDelta(),dt=Math.min(frameDt,0.05);
+    if(!(dt>0))return;
     if(loaderHidden&&gamePaused()){
       if(earthEventsOpen)prepareEarthEventTerrain();
       if(redrawPausedScene){renderer.render(scene,camera);redrawPausedScene=false;}
@@ -5957,7 +5984,7 @@
       }
       if (grounded) prevPos.copy(pos);
     }
-    if (earth.cloudMesh) earth.cloudMesh.rotateY(0.01 * dt);
+    if(earth.cloudMesh)earth.cloudMesh.quaternion.copy(earth.mesh.quaternion);
     if (earth.nightMesh) {
       earth.nightMesh.quaternion.copy(earth.mesh.quaternion);
       earth.nightMat.uniforms.sunDirection.value.copy(sun.center).sub(earth.center).normalize();
@@ -6041,6 +6068,8 @@
       }
     }
 
+    supercell.update(earth,pos,elapsed,stormGroundHeight,sun);
+    if(earthEvent?.id==='tornado'&&elapsed-supercell.start>=215)clearEarthEvent();
     if(grounded&&charging)mv.set(0,0,0);
     if(grounded&&flightDynamics.launchQueued){
       mv.set(0,0,0);
@@ -6059,6 +6088,7 @@
         : (keys.ShiftLeft||keys.ShiftRight?RUN_SPEED:WALK_SPEED)*(charging?.35:1);
       const rolling=landingPose.roll&&landingAge<.77;
       const desiredGround=frameScratch.groundDesired.copy(mv).multiplyScalar(rolling?0:speed);
+      if(groundPlanet===earth)desiredGround.addScaledVector(supercell.wind,.15);
       const changingDirection=groundMotion.lengthSq()>.01&&desiredGround.lengthSq()>.01&&groundMotion.dot(desiredGround)<0;
       const dryBraking=groundPlanet===earth?7.5:22;
       const response=desiredGround.lengthSq()>.01?(changingDirection?10.5:(earthInWater?2.8:5.8)):(earthInWater?3.6:dryBraking);
@@ -6212,6 +6242,12 @@
         vel.copy(navVelocity).add(navFrame);
         const gaining=navVelocity.lengthSq()>autopilot.relative.lengthSq();
         fuelUsed=gaining&&fuel>1&&autopilot.phase!=='LANDING'?Math.min(1.35*dt,fuel-1):0;
+      }
+      if(nearestP===earth&&supercell.wind.lengthSq()>1e-6){
+        windResponse.copy(supercell.wind).sub(vel);
+        if(airCarry!==earth)windResponse.add(earth.velNow);
+        windResponse.clampLength(0,supercell.wind.length());
+        vel.addScaledVector(windResponse,1-Math.exp(-dt*.85));
       }
       fuel=Math.max(0,fuel-fuelUsed);
       if(fuelUsed>0)lastThrustTime=elapsed;
@@ -6640,7 +6676,7 @@
       if(eventViewLabel.textContent!==viewAction)eventViewLabel.textContent=viewAction;
     }
     crosshair.style.display=overview||eventFraming?'none':'block';
-    const targetFov=eventFraming&&earthEvent.id!=='sunset'?8:60+speedFov+(thrusting?2.5:0)-(charging?2:0);
+    const targetFov=eventFraming&&earthEvent.id!=='sunset'&&earthEvent.id!=='tornado'?8:60+speedFov+(thrusting?2.5:0)-(charging?2:0);
     const nextFov=damp(camera.fov,targetFov,5,dt);
     if(Math.abs(nextFov-camera.fov)>.015){camera.fov=nextFov;camera.updateProjectionMatrix();}
     terrainCameraOffset=damp(terrainCameraOffset,0,9,dt);
@@ -6707,7 +6743,8 @@
       camera.up.copy(smoothUp);
       if(eventFraming){
         const subject=earthEvent.lunarOffset!==undefined||earthEvent.crescentOffset!==undefined?moon:sun;
-        camera.lookAt(earthEventAimPoint.copy(subject.center).sub(pos));
+        if(earthEvent.id==='tornado')camera.lookAt(earthEventAimPoint.copy(supercell.worldCenter).sub(pos).addScaledVector(smoothUp,worldMeters(650)));
+        else camera.lookAt(earthEventAimPoint.copy(subject.center).sub(pos));
       }else camera.lookAt(lookTarget);
     }
     // C-view used to leave camDir at the last third-person orientation. The
@@ -6787,6 +6824,7 @@
 
     // ---- Floating origin ----
     for (const ro of renderObjs) ro.o.position.copy(ro.w).sub(pos);
+    supercell.draw(pos,camera,elapsed);
     const camW = tmpV3.copy(camera.position).add(pos);
     lunarDiskWeight.value=THREE.MathUtils.smoothstep(camW.distanceToSquared(moon.center)/(moon.r*moon.r),9,36);
     lunarTransmission.value=1;
@@ -6817,11 +6855,10 @@
     }
     const skyStar=overview?nearestStarTo(camW):illuminationStar;
     const skyEclipse=overview?stellarVisibility(camW,skyStar,skyBody):eclipseVisibility;
-    const viewSky=planetarySky.update(camera,skyBody,pos,skyStar,elapsed,Math.max(.028,skyEclipse),AU);
+    const clearEventView=eventFraming&&earthEvent.id!=='sunset'&&earthEvent.id!=='tornado'&&skyBody===earth;
+    const viewSky=planetarySky.update(camera,skyBody,pos,skyStar,elapsed,Math.max(.028,skyEclipse),AU,skyBody===earth&&!!earth.cloudMesh,clearEventView);
     solarCorona.visible=skyBody===earth&&skyStar===sun&&skyEclipse<.065;
     solarCorona.material.opacity=1-THREE.MathUtils.smoothstep(skyEclipse,.012,.065);
-    const clearEventView=eventFraming&&earthEvent.id!=='sunset'&&skyBody===earth;
-    if(clearEventView)for(const layer of planetarySky.layers)layer.visible=false;
     if(fullScaleTerrain)earthFlightGroundStrength.value=skyBody===earth?1-THREE.MathUtils.smoothstep(viewSky.altitude,12000,28000):0;
     const showOrbits=!universeAnnotationsHidden&&!clearEventView&&(!fullScaleTerrain||viewSky.immersion<.72);
     for(const guide of orbitGuides)guide.visible=showOrbits;
@@ -6884,17 +6921,21 @@
     }
     for (const l of labels) {
       if (l.body) l.w.set(l.body.center.x, l.body.center.y + l.body.r * 1.8, l.body.center.z);
-      const dist = l.w.distanceTo(camW);
+      if(universeAnnotationsHidden||clearEventView){
+        if(l.spr)l.spr.visible=false;
+        continue;
+      }
+      const distanceSq=l.w.distanceToSquared(camW);
       // Finder makes distant objects discoverable; labels are kept for nearby
       // bodies and the active target so the sky stays clean and cheap to draw.
-      const standingOnBody=l.body&&camW.distanceTo(l.body.center)<l.r*1.08;
-      const visible = !universeAnnotationsHidden&&!clearEventView&&!standingOnBody&&
-        ((target && l.body === target) || dist < l.r * 2500);
+      const standingOnBody=l.body&&camW.distanceToSquared(l.body.center)<(l.r*1.08)**2;
+      const visible = !standingOnBody&&
+        ((target && l.body === target) || distanceSq < (l.r * 2500)**2);
       if (visible) ensureBodyLabel(l);
       if (!l.spr) continue;
       l.spr.visible = visible;
       if(!visible)continue;
-      let s = Math.max(l.r * 2.4, dist * 0.022);
+      let s = Math.max(l.r * 2.4, Math.sqrt(distanceSq) * 0.022);
       if (target && l.body === target) s *= 2.2;
       l.spr.scale.set(s, s * 0.25, 1);
     }
@@ -6956,7 +6997,12 @@
     for(const layer of starLayers)layer.visible=deepSkyVisibility>.002;
     const panoramaVisible=deepSkyRenderer.update(elapsed,pos,camera,deepSkyVisibility,renderer.getDrawingBufferSize(deepSkyViewport));
     if(milkyWayCredit.hidden===panoramaVisible)milkyWayCredit.hidden=!panoramaVisible;
-    if(earth.cloudMesh&&skyBody===earth&&(clearEventView||planetarySky.layers.some(layer=>layer.visible)))earth.cloudMesh.visible=false;
+    if(earth.cloudMesh){
+      const orbitalBlend=skyBody===earth?viewSky.orbitalCloudBlend:1;
+      earth.cloudMesh.visible=earth.cloudMesh.visible&&!clearEventView&&orbitalBlend>0;
+      earth.cloudMesh.material.opacity=.86*orbitalBlend;
+
+    }
     if(earth.nightMesh&&skyBody===earth&&viewSky.altitude<worldSize(2500))earth.nightMesh.visible=false;
     earthTileRotation.makeRotationFromQuaternion(earth.mesh.quaternion).invert();
     earthTilePlanetInverse.value.setFromMatrix4(earthTileRotation);
